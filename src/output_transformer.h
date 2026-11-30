@@ -116,20 +116,33 @@ public:
     if (profile_ == kCaptured) return;
 
     const double dcR = std::exp(-2.0 * kPi * 5.0 / sampleRate_);
+    double sigAsym = sigmoid(asymmetry_);
 
     for (size_t i = 0; i < count; ++i) {
       if (chunkRemaining_ == 0) {
-        bool changed = false;
-        TransformerAdjustments smoothed;
+        bool anyDiff = false;
         for (size_t j = 0; j < target.size(); ++j) {
-          const double previous = adjustments_[j];
-          adjustments_[j] += smoothCoeff_ * (target[j] - adjustments_[j]);
-          if (std::fabs(target[j] - adjustments_[j]) < 1.0e-7)
-            adjustments_[j] = target[j];
-          changed = changed || adjustments_[j] != previous;
-          smoothed[j] = static_cast<float>(adjustments_[j]);
+          if (adjustments_[j] != static_cast<double>(target[j])) {
+            anyDiff = true;
+            break;
+          }
         }
-        if (changed) applyParameters(parametersForProfile(profile_, smoothed));
+        if (anyDiff) {
+          bool changed = false;
+          TransformerAdjustments smoothed;
+          for (size_t j = 0; j < target.size(); ++j) {
+            const double previous = adjustments_[j];
+            adjustments_[j] += smoothCoeff_ * (target[j] - adjustments_[j]);
+            if (std::fabs(target[j] - adjustments_[j]) < 1.0e-7)
+              adjustments_[j] = target[j];
+            changed = changed || adjustments_[j] != previous;
+            smoothed[j] = static_cast<float>(adjustments_[j]);
+          }
+          if (changed) {
+            applyParameters(parametersForProfile(profile_, smoothed));
+            sigAsym = sigmoid(asymmetry_);
+          }
+        }
         // Keep this cadence across calls, including partial host blocks.
         chunkRemaining_ = 32;
       }
@@ -139,7 +152,7 @@ public:
 
       flux_ += fluxCoeff_ * (x - flux_);
       const double saturated =
-          (sigmoid(drive_ * flux_ + asymmetry_) - sigmoid(asymmetry_)) / drive_;
+          (sigmoid(drive_ * flux_ + asymmetry_) - sigAsym) / drive_;
       const double coreVoltage =
           (saturated - (1.0 - fluxCoeff_) * saturatedFlux_) / fluxCoeff_;
       saturatedFlux_ = saturated;

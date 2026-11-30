@@ -139,22 +139,68 @@ class ModelBandLimit {
               ? 0.0f
               : 1.0f;
 
-      for (size_t i = offset; i < chunkEnd; ++i) {
-        double y = samples[i];
-        for (int s = 0; s < activeSections_; ++s) {
-          Section& sec = sections_[static_cast<size_t>(s)];
-          const double out = sec.b0 * y + sec.b1 * sec.x1 + sec.b2 * sec.x2
+      if (mix_ == 1.0f && targetMix == 1.0f) {
+        auto stepSection = [](Section& sec, double in) noexcept -> double {
+          const double out = sec.b0 * in + sec.b1 * sec.x1 + sec.b2 * sec.x2
                            - sec.a1 * sec.y1 - sec.a2 * sec.y2;
           sec.x2 = sec.x1;
-          sec.x1 = y;
+          sec.x1 = in;
           sec.y2 = sec.y1;
           sec.y1 = out;
-          y = out;
+          return out;
+        };
+        if (activeSections_ == 4) {
+          Section s0 = sections_[0], s1 = sections_[1], s2 = sections_[2], s3 = sections_[3];
+          for (size_t i = offset; i < chunkEnd; ++i) {
+            double y = stepSection(s0, samples[i]);
+            y = stepSection(s1, y);
+            y = stepSection(s2, y);
+            y = stepSection(s3, y);
+            samples[i] = static_cast<float>(y);
+          }
+          sections_[0] = s0; sections_[1] = s1; sections_[2] = s2; sections_[3] = s3;
+        } else if (activeSections_ == 3) {
+          Section s0 = sections_[0], s1 = sections_[1], s2 = sections_[2];
+          for (size_t i = offset; i < chunkEnd; ++i) {
+            double y = stepSection(s0, samples[i]);
+            y = stepSection(s1, y);
+            y = stepSection(s2, y);
+            samples[i] = static_cast<float>(y);
+          }
+          sections_[0] = s0; sections_[1] = s1; sections_[2] = s2;
+        } else if (activeSections_ == 2) {
+          Section s0 = sections_[0], s1 = sections_[1];
+          for (size_t i = offset; i < chunkEnd; ++i) {
+            double y = stepSection(s0, samples[i]);
+            y = stepSection(s1, y);
+            samples[i] = static_cast<float>(y);
+          }
+          sections_[0] = s0; sections_[1] = s1;
+        } else if (activeSections_ == 1) {
+          Section s0 = sections_[0];
+          for (size_t i = offset; i < chunkEnd; ++i) {
+            samples[i] = static_cast<float>(stepSection(s0, samples[i]));
+          }
+          sections_[0] = s0;
         }
-        if (mix_ < targetMix) mix_ = std::min(targetMix, mix_ + step);
-        else if (mix_ > targetMix) mix_ = std::max(targetMix, mix_ - step);
-        if (mix_ > 0.0f) {
-          samples[i] += mix_ * (static_cast<float>(y) - samples[i]);
+      } else {
+        for (size_t i = offset; i < chunkEnd; ++i) {
+          double y = samples[i];
+          for (int s = 0; s < activeSections_; ++s) {
+            Section& sec = sections_[static_cast<size_t>(s)];
+            const double out = sec.b0 * y + sec.b1 * sec.x1 + sec.b2 * sec.x2
+                             - sec.a1 * sec.y1 - sec.a2 * sec.y2;
+            sec.x2 = sec.x1;
+            sec.x1 = y;
+            sec.y2 = sec.y1;
+            sec.y1 = out;
+            y = out;
+          }
+          if (mix_ < targetMix) mix_ = std::min(targetMix, mix_ + step);
+          else if (mix_ > targetMix) mix_ = std::max(targetMix, mix_ - step);
+          if (mix_ > 0.0f) {
+            samples[i] += mix_ * (static_cast<float>(y) - samples[i]);
+          }
         }
       }
 

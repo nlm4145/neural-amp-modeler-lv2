@@ -132,7 +132,11 @@ run_cpp() {
     shift
   done
   if [ "$#" -gt 0 ]; then shift; fi
-  if clang++ -O2 "-std=$standard" $CXX_EXTRA "${build_args[@]}" -o "$binary"; then
+  local -a platform_libs=()
+  if [ "$(uname -s)" = "Darwin" ]; then
+    platform_libs+=(-framework Accelerate)
+  fi
+  if clang++ -O2 "-std=$standard" $CXX_EXTRA "${platform_libs[@]}" "${build_args[@]}" -o "$binary"; then
     "$binary" "$@" || status=1
   else
     echo "  (failed: C++ compiler unavailable or harness build failed)"

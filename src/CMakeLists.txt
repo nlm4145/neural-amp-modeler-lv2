@@ -310,6 +310,7 @@ if (APPLE)
 	add_executable(verify_low_buffer_rig EXCLUDE_FROM_ALL ../tests/verify_low_buffer_rig.cpp)
 	target_include_directories(verify_low_buffer_rig PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
 		../deps/lv2/include ../deps/NeuralAudio ../deps/NeuralAudio/deps/RTNeural/modules/json)
+	target_link_libraries(verify_low_buffer_rig PRIVATE ${ACCELERATE_FRAMEWORK})
 	add_executable(verify_cabinet_worker EXCLUDE_FROM_ALL
 		../tests/verify_cabinet_worker.cpp cabinet_worker.cpp)
 	target_include_directories(verify_cabinet_worker PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

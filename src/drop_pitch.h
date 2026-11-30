@@ -6,6 +6,12 @@
 #include <cstdint>
 #include <vector>
 
+#if defined(__APPLE__)
+#include <Accelerate/Accelerate.h>
+#include <cstdlib>
+#include <cstring>
+#endif
+
 namespace NAMRig {
 
 // Pedal-grade low-latency polyphonic pitch shifter for pre-amp guitar
@@ -99,6 +105,7 @@ class DropPitch {
     rotAngle_.assign(static_cast<size_t>(bins_), 0.0f);
 
     const double binHz = sampleRate_ / static_cast<double>(fftSize_);
+    vocoderMaxBin_ = std::clamp(static_cast<int>(std::ceil(22050.0 / binHz)), 16, halfFft_);
     formantMaxBin_ = std::clamp(static_cast<int>(std::ceil(8600.0 / binHz)), 16, halfFft_);
     splitBinLo_ = std::clamp(static_cast<int>(std::lround(1050.0 / binHz)), 4, halfFft_ - 4);
     splitBinHi_ = std::clamp(static_cast<int>(std::lround(1650.0 / binHz)), splitBinLo_ + 2, halfFft_);
@@ -384,10 +391,9 @@ class DropPitch {
   }
 
   static float wrapPhase(float x) noexcept {
-    constexpr float kPiF = 3.14159265358979323846f;
     constexpr float kTwoPiF = 6.28318530717958647692f;
-    x -= kTwoPiF * std::floor((x + kPiF) * (1.0f / kTwoPiF));
-    return x;
+    constexpr float kInvTwoPiF = 0.15915494309189533577f;
+    return x - kTwoPiF * std::rint(x * kInvTwoPiF);
   }
 
   // Fast portable minimax atan2f (max error < 3.5e-5 rad) and sincosf
@@ -397,15 +403,21 @@ class DropPitch {
     constexpr float kHalfPiF = 1.57079632679489661923f;
     const float ax = std::fabs(x);
     const float ay = std::fabs(y);
-    if (ax == 0.0f && ay == 0.0f) return 0.0f;
-    const bool swap = ay > ax;
-    const float z = swap ? (ax / ay) : (ay / ax);
+    const float mx = std::max(ax, ay);
+    const float mn = std::min(ax, ay);
+    const float z = mx > 0.0f ? (mn / mx) : 0.0f;
     const float z2 = z * z;
     // Degree-9 minimax polynomial for atan(z) on [0, 1] (err < 3e-5 rad)
     float r = ((((-0.0464964749f * z2 + 0.15931422f) * z2 - 0.327622764f) * z2 + 1.0f) * z);
-    if (swap) r = kHalfPiF - r;
+    if (ay > ax) r = kHalfPiF - r;
     if (x < 0.0f) r = kPiF - r;
-    return y < 0.0f ? -r : r;
+    return (mx > 0.0f) ? (y < 0.0f ? -r : r) : 0.0f;
+  }
+
+  // Exact-to-float32 exp(x) for clamped formant logGain in [-0.52, +0.58] (err < 5e-8).
+  static float fastExpClamped(float x) noexcept {
+    return 1.0f + x * (1.0f + x * (0.5f + x * (0.16666667f +
+        x * (0.041666668f + x * (0.0083333338f + x * 0.0013888889f)))));
   }
 
   static void fastSinCos(float x, float& s, float& c) noexcept {
@@ -623,6 +635,9 @@ class DropPitch {
       realTwCos_[static_cast<size_t>(k)] = static_cast<float>(std::cos(ang));
       realTwSin_[static_cast<size_t>(k)] = static_cast<float>(std::sin(ang));
     }
+#if defined(__APPLE__)
+    appleFft_.configure(static_cast<uint32_t>(fftLog2M_ + 1));
+#endif
   }
 
   void complexFFT(float* re, float* im, bool inverse) const noexcept {
@@ -690,6 +705,24 @@ class DropPitch {
   }
 
   void forwardRealFFT(const float* timeIn, float* outRe, float* outIm) noexcept {
+#if defined(__APPLE__)
+    if (appleFft_.valid()) {
+      const vDSP_Length halfBins = static_cast<vDSP_Length>(halfFft_);
+      DSPSplitComplex sp{appleFft_.workRe, appleFft_.workIm};
+      vDSP_ctoz(reinterpret_cast<const DSPComplex*>(timeIn), 2, &sp, 1, halfBins);
+      vDSP_fft_zrip(appleFft_.setup, &sp, 1, appleFft_.log2n, kFFTDirection_Forward);
+      const float scale = 0.5f;
+      const float dc = sp.realp[0] * scale;
+      const float nyq = sp.imagp[0] * scale;
+      vDSP_vsmul(sp.realp, 1, &scale, outRe, 1, halfBins);
+      vDSP_vsmul(sp.imagp, 1, &scale, outIm, 1, halfBins);
+      outRe[0] = dc;
+      outIm[0] = 0.0f;
+      outRe[halfFft_] = nyq;
+      outIm[halfFft_] = 0.0f;
+      return;
+    }
+#endif
     const int m = halfFft_;
     for (int k = 0; k < m; ++k) {
       fftRe_[static_cast<size_t>(k)] = timeIn[2 * k];
@@ -730,6 +763,20 @@ class DropPitch {
   }
 
   void inverseRealFFT(const float* inRe, const float* inIm, float* timeOut) noexcept {
+#if defined(__APPLE__)
+    if (appleFft_.valid()) {
+      const vDSP_Length halfBins = static_cast<vDSP_Length>(halfFft_);
+      std::memcpy(appleFft_.workRe, inRe, static_cast<size_t>(halfFft_) * sizeof(float));
+      std::memcpy(appleFft_.workIm, inIm, static_cast<size_t>(halfFft_) * sizeof(float));
+      appleFft_.workIm[0] = inRe[halfFft_];
+      DSPSplitComplex sp{appleFft_.workRe, appleFft_.workIm};
+      vDSP_fft_zrip(appleFft_.setup, &sp, 1, appleFft_.log2n, kFFTDirection_Inverse);
+      vDSP_ztoc(&sp, 1, reinterpret_cast<DSPComplex*>(timeOut), 2, halfBins);
+      const float scale = 1.0f / static_cast<float>(fftSize_);
+      vDSP_vsmul(timeOut, 1, &scale, timeOut, 1, static_cast<vDSP_Length>(fftSize_));
+      return;
+    }
+#endif
     const int m = halfFft_;
     fftRe_[0] = 0.5f * (inRe[0] + inRe[m]);
     fftIm_[0] = 0.5f * (inRe[0] - inRe[m]);
@@ -914,41 +961,102 @@ class DropPitch {
     const int L_left = sc;
     const int L_right = Wa - sc;
     std::fill(timeBuf_.begin() + L_right, timeBuf_.begin() + (N - L_left), 0.0f);
-    for (int i = 0; i < L_right; ++i) {
-      const int n = sc + i;
-      const float x = inRing_[static_cast<size_t>((anaEnd - (Wa - 1 - n)) & inRingMask_)];
-      timeBuf_[static_cast<size_t>(i)] = x * waLong_[static_cast<size_t>(n)];
-    }
-    for (int n = 0; n < L_left; ++n) {
-      const float x = inRing_[static_cast<size_t>((anaEnd - (Wa - 1 - n)) & inRingMask_)];
-      timeBuf_[static_cast<size_t>(N - L_left + n)] = x * waLong_[static_cast<size_t>(n)];
-    }
+    const auto packWindowedSpan = [&](int64_t ringStart, const float* win, float* dst, int len) noexcept {
+      if (len <= 0) return;
+      const size_t idx0 = static_cast<size_t>(ringStart & inRingMask_);
+      const int first = std::min(len, inRingSize_ - static_cast<int>(idx0));
+#if defined(__APPLE__)
+      vDSP_vmul(inRing_.data() + idx0, 1, win, 1, dst, 1, static_cast<vDSP_Length>(first));
+      if (first < len) {
+        vDSP_vmul(inRing_.data(), 1, win + first, 1, dst + first, 1,
+                  static_cast<vDSP_Length>(len - first));
+      }
+#else
+      for (int i = 0; i < first; ++i) dst[i] = inRing_[idx0 + static_cast<size_t>(i)] * win[i];
+      for (int i = first; i < len; ++i) dst[i] = inRing_[static_cast<size_t>(i - first)] * win[i];
+#endif
+    };
+    packWindowedSpan(anaEnd - (Wa - 1 - sc), waLong_.data() + sc, timeBuf_.data(), L_right);
+    packWindowedSpan(anaEnd - (Wa - 1), waLong_.data(), timeBuf_.data() + (N - L_left), L_left);
 
     // 3. Forward real FFT + exact sub-sample continuous-time phase alignment.
     forwardRealFFT(timeBuf_.data(), specRe_.data(), specIm_.data());
 
+    const int maxVocBin = vocoderMaxBin_;
+    const int activeBins = maxVocBin + 1;
+    if (maxVocBin < halfFft_) {
+      std::fill(specRe_.begin() + activeBins, specRe_.end(), 0.0f);
+      std::fill(specIm_.begin() + activeBins, specIm_.end(), 0.0f);
+    }
+
     if (std::fabs(frac) > 1.0e-6) {
       const double step = kTwoPi * frac / static_cast<double>(N);
-      const double dCos = std::cos(step);
-      const double dSin = std::sin(step);
-      double c = 1.0;
-      double s = 0.0;
-      for (int k = 1; k < halfFft_; ++k) {
-        const double nextC = c * dCos - s * dSin;
-        const double nextS = s * dCos + c * dSin;
-        c = nextC;
-        s = nextS;
+      const double dCos1 = std::cos(step), dSin1 = std::sin(step);
+      const double dCos2 = dCos1 * dCos1 - dSin1 * dSin1;
+      const double dSin2 = 2.0 * dSin1 * dCos1;
+      const double dCos3 = dCos2 * dCos1 - dSin2 * dSin1;
+      const double dSin3 = dSin2 * dCos1 + dCos2 * dSin1;
+      const double dCos4 = dCos2 * dCos2 - dSin2 * dSin2;
+      const double dSin4 = 2.0 * dSin2 * dCos2;
+
+      double c0 = dCos1, s0 = dSin1;
+      double c1 = dCos2, s1 = dSin2;
+      double c2 = dCos3, s2 = dSin3;
+      double c3 = dCos4, s3 = dSin4;
+      const int lim = std::min(maxVocBin + 1, halfFft_);
+      int k = 1;
+      for (; k + 3 < lim; k += 4) {
+        const auto rotBin = [&](size_t idx, double c, double s) noexcept {
+          const float re = specRe_[idx];
+          const float im = specIm_[idx];
+          const float cf = static_cast<float>(c);
+          const float sf = static_cast<float>(s);
+          specRe_[idx] = re * cf - im * sf;
+          specIm_[idx] = re * sf + im * cf;
+        };
+        rotBin(static_cast<size_t>(k), c0, s0);
+        rotBin(static_cast<size_t>(k + 1), c1, s1);
+        rotBin(static_cast<size_t>(k + 2), c2, s2);
+        rotBin(static_cast<size_t>(k + 3), c3, s3);
+        const double nc0 = c0 * dCos4 - s0 * dSin4, ns0 = s0 * dCos4 + c0 * dSin4;
+        const double nc1 = c1 * dCos4 - s1 * dSin4, ns1 = s1 * dCos4 + c1 * dSin4;
+        const double nc2 = c2 * dCos4 - s2 * dSin4, ns2 = s2 * dCos4 + c2 * dSin4;
+        const double nc3 = c3 * dCos4 - s3 * dSin4, ns3 = s3 * dCos4 + c3 * dSin4;
+        c0 = nc0; s0 = ns0;
+        c1 = nc1; s1 = ns1;
+        c2 = nc2; s2 = ns2;
+        c3 = nc3; s3 = ns3;
+      }
+      for (; k < lim; ++k) {
         const float re = specRe_[static_cast<size_t>(k)];
         const float im = specIm_[static_cast<size_t>(k)];
-        const float cf = static_cast<float>(c);
-        const float sf = static_cast<float>(s);
+        const float cf = static_cast<float>(c0);
+        const float sf = static_cast<float>(s0);
         specRe_[static_cast<size_t>(k)] = re * cf - im * sf;
         specIm_[static_cast<size_t>(k)] = re * sf + im * cf;
+        const double nc = c0 * dCos1 - s0 * dSin1;
+        const double ns = s0 * dCos1 + c0 * dSin1;
+        c0 = nc;
+        s0 = ns;
       }
     }
 
     float maxMag = 0.0f;
-    for (int k = 0; k < bins_; ++k) {
+#if defined(__APPLE__)
+    {
+      const vDSP_Length nBins = static_cast<vDSP_Length>(activeBins);
+      DSPSplitComplex sp{specRe_.data(), specIm_.data()};
+      vDSP_zvabs(&sp, 1, mag_.data(), 1, nBins);
+      vDSP_maxv(mag_.data(), 1, &maxMag, nBins);
+      const float* rePtr = specRe_.data();
+      const float* imPtr = specIm_.data();
+      float* phPtr = anaPhase_.data();
+      for (int k = 0; k < activeBins; ++k) {
+        phPtr[k] = fastAtan2f(imPtr[k], rePtr[k]);
+      }
+    }
+#else
+    for (int k = 0; k < activeBins; ++k) {
       const float re = specRe_[static_cast<size_t>(k)];
       const float im = specIm_[static_cast<size_t>(k)];
       const float m = std::sqrt(re * re + im * im);
@@ -956,6 +1064,7 @@ class DropPitch {
       anaPhase_[static_cast<size_t>(k)] = fastAtan2f(im, re);
       if (m > maxMag) maxMag = m;
     }
+#endif
 
     const bool sliceSilent = (synSlicePeak < 1.5e-4f) && (synSliceE < 1.0e-9);
     const bool frameSilent = (maxMag < 1.0e-7f) && sliceSilent;
@@ -963,10 +1072,10 @@ class DropPitch {
     // 4. Full-attack direct zero-centered transient lock: razor-sharp attack,
     //    zero pre-echo, zero flamming, exact unshifted phase handoff.
     if (trActiveThisFrame && activeTrFullLock_ && !sliceSilent) {
-      std::copy(anaPhase_.begin(), anaPhase_.end(), prevAnaPhase_.begin());
-      std::copy(mag_.begin(), mag_.end(), prevMag_.begin());
-      std::copy(anaPhase_.begin(), anaPhase_.end(), synPhase_.begin());
-      std::copy(anaPhase_.begin(), anaPhase_.end(), prevSynPhase_.begin());
+      std::copy_n(anaPhase_.begin(), activeBins, prevAnaPhase_.begin());
+      std::copy_n(mag_.begin(), activeBins, prevMag_.begin());
+      std::copy_n(anaPhase_.begin(), activeBins, synPhase_.begin());
+      std::copy_n(anaPhase_.begin(), activeBins, prevSynPhase_.begin());
       havePrevFrame_ = true;
 
       const double baseInPos = anaPos_ - static_cast<double>(Wa - 1 - synLo) - trShiftSamples;
@@ -990,18 +1099,18 @@ class DropPitch {
 
     // 5. Tonal zero-phase vocoder + Coherent-Island Peak-Anchored Lock.
     if (frameSilent) {
-      std::fill(synPhase_.begin(), synPhase_.end(), 0.0f);
-      std::fill(prevSynPhase_.begin(), prevSynPhase_.end(), 0.0f);
-      std::fill(prevAnaPhase_.begin(), prevAnaPhase_.end(), 0.0f);
-      std::fill(prevMag_.begin(), prevMag_.end(), 0.0f);
-      std::fill(specRe_.begin(), specRe_.end(), 0.0f);
-      std::fill(specIm_.begin(), specIm_.end(), 0.0f);
+      std::fill_n(synPhase_.begin(), activeBins, 0.0f);
+      std::fill_n(prevSynPhase_.begin(), activeBins, 0.0f);
+      std::fill_n(prevAnaPhase_.begin(), activeBins, 0.0f);
+      std::fill_n(prevMag_.begin(), activeBins, 0.0f);
+      std::fill_n(specRe_.begin(), activeBins, 0.0f);
+      std::fill_n(specIm_.begin(), activeBins, 0.0f);
       havePrevFrame_ = false;
     } else if (!havePrevFrame_) {
-      std::copy(anaPhase_.begin(), anaPhase_.end(), prevAnaPhase_.begin());
-      std::copy(mag_.begin(), mag_.end(), prevMag_.begin());
-      std::copy(anaPhase_.begin(), anaPhase_.end(), synPhase_.begin());
-      std::copy(synPhase_.begin(), synPhase_.end(), prevSynPhase_.begin());
+      std::copy_n(anaPhase_.begin(), activeBins, prevAnaPhase_.begin());
+      std::copy_n(mag_.begin(), activeBins, prevMag_.begin());
+      std::copy_n(anaPhase_.begin(), activeBins, synPhase_.begin());
+      std::copy_n(synPhase_.begin(), activeBins, prevSynPhase_.begin());
       havePrevFrame_ = true;
     } else {
       const float twoPiInvN = static_cast<float>(kTwoPi / static_cast<double>(N));
@@ -1010,68 +1119,80 @@ class DropPitch {
       const float invHa = 1.0f / haF;
       const float hsF = static_cast<float>(hopSyn_);
       const float magFloor = maxMag * 1.0e-6f;
+      const int vocLim = std::min(maxVocBin + 1, halfFft_);
 
       synPhase_[0] = anaPhase_[0];
-      synPhase_[static_cast<size_t>(halfFft_)] = anaPhase_[static_cast<size_t>(halfFft_)];
+      if (maxVocBin == halfFft_) {
+        synPhase_[static_cast<size_t>(halfFft_)] = anaPhase_[static_cast<size_t>(halfFft_)];
+        instBin_[static_cast<size_t>(halfFft_)] = static_cast<float>(halfFft_);
+        rotAngle_[static_cast<size_t>(halfFft_)] = 0.0f;
+      }
       instBin_[0] = 0.0f;
-      instBin_[static_cast<size_t>(halfFft_)] = static_cast<float>(halfFft_);
       rotAngle_[0] = 0.0f;
-      rotAngle_[static_cast<size_t>(halfFft_)] = 0.0f;
 
-      for (int k = 1; k < halfFft_; ++k) {
+      const float* magPtr = mag_.data();
+      const float* prevMagPtr = prevMag_.data();
+      const float* anaPhPtr = anaPhase_.data();
+      const float* prevAnaPhPtr = prevAnaPhase_.data();
+      const float* prevSynPhPtr = prevSynPhase_.data();
+      float* instPtr = instBin_.data();
+      float* rotPtr = rotAngle_.data();
+
+      for (int k = 1; k < vocLim; ++k) {
         const float wBin = twoPiInvN * static_cast<float>(k);
-        float wTrue = wBin;
-        float sp = anaPhase_[static_cast<size_t>(k)];
-        if (mag_[static_cast<size_t>(k)] > magFloor && prevMag_[static_cast<size_t>(k)] > magFloor) {
-          const float dPhi = anaPhase_[static_cast<size_t>(k)] - prevAnaPhase_[static_cast<size_t>(k)];
-          const float dev = wrapPhase(dPhi - wBin * haF);
-          wTrue = wBin + dev * invHa;
-          sp = wrapPhase(prevSynPhase_[static_cast<size_t>(k)] + wTrue * hsF);
-        }
-        instBin_[static_cast<size_t>(k)] = wTrue * invTwoPiN;
-        rotAngle_[static_cast<size_t>(k)] = wrapPhase(sp - anaPhase_[static_cast<size_t>(k)]);
+        const bool voiced = (magPtr[k] > magFloor) & (prevMagPtr[k] > magFloor);
+        const float dPhi = anaPhPtr[k] - prevAnaPhPtr[k];
+        const float dev = wrapPhase(dPhi - wBin * haF);
+        const float wTrue = voiced ? (wBin + dev * invHa) : wBin;
+        const float sp = voiced ? wrapPhase(prevSynPhPtr[k] + wTrue * hsF) : anaPhPtr[k];
+        instPtr[k] = wTrue * invTwoPiN;
+        rotPtr[k] = wrapPhase(sp - anaPhPtr[k]);
       }
 
-      // Soft coherent-island peak-anchored rotation relaxation:
-      // Gently relaxes each bin's rotation angle toward its coherent island's
-      // peak bin (0.24-bin = 2.8 Hz tolerance, 32% pull per hop). This damps
-      // onset window-envelope centroid drift to exact 0.0 (preserving 1.000
-      // unity gain across -12..+12 st even from silence) WITHOUT hard-snapping
-      // chord valley boundaries!
+      // Soft coherent-island peak-anchored rotation relaxation, separated from
+      // the trig/complex rotation loop so the entire sincos + complex multiply
+      // pass vectorizes contiguously in SIMD registers.
       constexpr float kCohTolBins = 0.24f;
       constexpr float kRelax = 0.20f;
       int k = 1;
-      while (k < halfFft_) {
+      while (k < vocLim) {
         int end = k + 1;
         int best = k;
-        float bestMag = mag_[static_cast<size_t>(k)];
-        while (end < halfFft_ &&
-               std::fabs(instBin_[static_cast<size_t>(end)] - instBin_[static_cast<size_t>(best)]) < kCohTolBins &&
-               std::fabs(instBin_[static_cast<size_t>(end)] - instBin_[static_cast<size_t>(end - 1)]) < kCohTolBins) {
-          if (mag_[static_cast<size_t>(end)] > bestMag) {
-            bestMag = mag_[static_cast<size_t>(end)];
+        float bestMag = magPtr[k];
+        while (end < vocLim &&
+               std::fabs(instPtr[end] - instPtr[best]) < kCohTolBins &&
+               std::fabs(instPtr[end] - instPtr[end - 1]) < kCohTolBins) {
+          if (magPtr[end] > bestMag) {
+            bestMag = magPtr[end];
             best = end;
           }
           ++end;
         }
-        const float bestRot = rotAngle_[static_cast<size_t>(best)];
+        const float bestRot = rotPtr[best];
         for (int j = k; j < end; ++j) {
-          const float r0 = rotAngle_[static_cast<size_t>(j)];
-          const float rot = wrapPhase(r0 + kRelax * wrapPhase(bestRot - r0));
-          float s, c;
-          fastSinCos(rot, s, c);
-          const float re = specRe_[static_cast<size_t>(j)];
-          const float im = specIm_[static_cast<size_t>(j)];
-          specRe_[static_cast<size_t>(j)] = re * c - im * s;
-          specIm_[static_cast<size_t>(j)] = re * s + im * c;
-          synPhase_[static_cast<size_t>(j)] = wrapPhase(anaPhase_[static_cast<size_t>(j)] + rot);
+          const float r0 = rotPtr[j];
+          rotPtr[j] = wrapPhase(r0 + kRelax * wrapPhase(bestRot - r0));
         }
         k = end;
       }
 
-      std::copy(anaPhase_.begin(), anaPhase_.end(), prevAnaPhase_.begin());
-      std::copy(mag_.begin(), mag_.end(), prevMag_.begin());
-      std::copy(synPhase_.begin(), synPhase_.end(), prevSynPhase_.begin());
+      float* rePtr = specRe_.data();
+      float* imPtr = specIm_.data();
+      float* synPhPtr = synPhase_.data();
+      for (int j = 1; j < vocLim; ++j) {
+        const float rot = rotPtr[j];
+        float s, c;
+        fastSinCos(rot, s, c);
+        const float re = rePtr[j];
+        const float im = imPtr[j];
+        rePtr[j] = re * c - im * s;
+        imPtr[j] = re * s + im * c;
+        synPhPtr[j] = wrapPhase(anaPhPtr[j] + rot);
+      }
+
+      std::copy_n(anaPhase_.begin(), activeBins, prevAnaPhase_.begin());
+      std::copy_n(mag_.begin(), activeBins, prevMag_.begin());
+      std::copy_n(synPhase_.begin(), activeBins, prevSynPhase_.begin());
     }
 
     // 6. Smooth pickup/formant preservation (450 Hz..7.2 kHz).
@@ -1163,11 +1284,26 @@ class DropPitch {
     const int fMax = formantMaxBin_;
     const float floorMag = std::max(1.0e-6f, maxMag * 1.0e-4f);
     prefixLog_[0] = 0.0f;
+#if defined(__APPLE__)
+    {
+      const int nLog = fMax + 1;
+      for (int k = 0; k < nLog; ++k) {
+        logMag_[static_cast<size_t>(k)] = std::max(mag_[static_cast<size_t>(k)], floorMag);
+      }
+      vvlogf(logMag_.data(), logMag_.data(), &nLog);
+      float acc = 0.0f;
+      for (int k = 0; k < nLog; ++k) {
+        acc += logMag_[static_cast<size_t>(k)];
+        prefixLog_[static_cast<size_t>(k + 1)] = acc;
+      }
+    }
+#else
     for (int k = 0; k <= fMax; ++k) {
       const float lm = std::log(std::max(mag_[static_cast<size_t>(k)], floorMag));
       logMag_[static_cast<size_t>(k)] = lm;
       prefixLog_[static_cast<size_t>(k + 1)] = prefixLog_[static_cast<size_t>(k)] + lm;
     }
+#endif
 
     for (int k = 1; k < fMax; ++k) {
       const int halfW = std::clamp(k / 3, 12, 96);
@@ -1205,7 +1341,7 @@ class DropPitch {
           smoothEnvLog_[static_cast<size_t>(k0 + 1)] * f;
       const float diff = targetEnv - smoothEnvLog_[static_cast<size_t>(k)];
       const float logGain = std::clamp(kFormantDepth * w * snrGate * diff, -0.52f, 0.58f);
-      const float gain = std::exp(logGain);
+      const float gain = fastExpClamped(logGain);
       specRe_[static_cast<size_t>(k)] *= gain;
       specIm_[static_cast<size_t>(k)] *= gain;
     }
@@ -1271,6 +1407,7 @@ class DropPitch {
   int halfFft_ = 2048;
   int bins_ = 2049;
   int fftLog2M_ = 11;
+  int vocoderMaxBin_ = 2048;
   int formantMaxBin_ = 740;
   int splitBinLo_ = 90;
   int splitBinHi_ = 140;
@@ -1387,6 +1524,86 @@ class DropPitch {
   Biquad subHpf_;
   Biquad detHpf_;
   Biquad splitHpf_;
+
+#if defined(__APPLE__)
+  struct AppleFFT {
+    FFTSetup setup = nullptr;
+    uint32_t log2n = 0;
+    float* workRe = nullptr;
+    float* workIm = nullptr;
+
+    AppleFFT() = default;
+    ~AppleFFT() { release(); }
+
+    AppleFFT(const AppleFFT& other) {
+      if (other.log2n > 0) configure(other.log2n);
+    }
+    AppleFFT& operator=(const AppleFFT& other) {
+      if (this != &other) {
+        if (other.log2n > 0) configure(other.log2n);
+        else release();
+      }
+      return *this;
+    }
+    AppleFFT(AppleFFT&& other) noexcept
+        : setup(other.setup), log2n(other.log2n), workRe(other.workRe), workIm(other.workIm) {
+      other.setup = nullptr;
+      other.log2n = 0;
+      other.workRe = nullptr;
+      other.workIm = nullptr;
+    }
+    AppleFFT& operator=(AppleFFT&& other) noexcept {
+      if (this != &other) {
+        release();
+        setup = other.setup;
+        log2n = other.log2n;
+        workRe = other.workRe;
+        workIm = other.workIm;
+        other.setup = nullptr;
+        other.log2n = 0;
+        other.workRe = nullptr;
+        other.workIm = nullptr;
+      }
+      return *this;
+    }
+
+    void release() noexcept {
+      if (workRe) {
+        std::free(workRe);
+        workRe = nullptr;
+        workIm = nullptr;
+      }
+      if (setup) {
+        vDSP_destroy_fftsetup(setup);
+        setup = nullptr;
+      }
+      log2n = 0;
+    }
+
+    void configure(uint32_t newLog2N) noexcept {
+      if (setup && log2n == newLog2N && workRe && workIm) return;
+      release();
+      if (newLog2N < 2) return;
+      setup = vDSP_create_fftsetup(newLog2N, kFFTRadix2);
+      if (!setup) return;
+      log2n = newLog2N;
+      const size_t halfBins = size_t{1} << (newLog2N - 1);
+      const size_t halfBytes = ((halfBins * sizeof(float) + 63u) / 64u) * 64u;
+      void* raw = nullptr;
+      if (posix_memalign(&raw, 64, halfBytes * 2) == 0 && raw) {
+        workRe = static_cast<float*>(raw);
+        workIm = reinterpret_cast<float*>(static_cast<char*>(raw) + halfBytes);
+        std::memset(raw, 0, halfBytes * 2);
+      } else {
+        vDSP_destroy_fftsetup(setup);
+        setup = nullptr;
+        log2n = 0;
+      }
+    }
+
+    bool valid() const noexcept { return setup != nullptr && workRe != nullptr && workIm != nullptr; }
+  } appleFft_;
+#endif
 };
 
 }  // namespace NAMRig

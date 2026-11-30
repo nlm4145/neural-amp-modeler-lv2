@@ -199,11 +199,11 @@ struct ProfilerHost {
                                     0.15 * std::sin(6.283185307179586 * 659.0 * t) +
                                     0.08 * std::sin(6.283185307179586 * 3100.0 * t));
     }
-    plugin.process(block, mach_absolute_time() + static_cast<uint64_t>(block * ticksPerFrame * 0.9));
+    plugin.process(block, mach_absolute_time() + static_cast<uint64_t>(block * ticksPerFrame));
   }
 
-  double benchmarkMedian(unsigned iterations = 40) {
-    if (!valid) return 0.0;
+  std::pair<double, double> benchmarkMedianAndP95(unsigned iterations = 80) {
+    if (!valid) return {0.0, 0.0};
     std::vector<double> times;
     times.reserve(iterations);
     for (unsigned i = 0; i < iterations; ++i) {
@@ -213,7 +213,11 @@ struct ProfilerHost {
       times.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
     }
     std::sort(times.begin(), times.end());
-    return times[times.size() / 2];
+    return {times[times.size() / 2], times[times.size() * 95 / 100]};
+  }
+
+  double benchmarkMedian(unsigned iterations = 40) {
+    return benchmarkMedianAndP95(iterations).first;
   }
 };
 
@@ -221,8 +225,10 @@ struct BlockBenchmark {
   uint32_t block;
   double budgetUs;
   double multicoreUs;
+  double multicoreP95Us;
   double serialUs;
   double multicorePct;
+  double multicoreP95Pct;
   double serialPct;
   double noFxUs;
   double ampLowerUs;
@@ -243,8 +249,11 @@ SingleProfileReport runSingleProfile(const json& presetJson, const std::string& 
 
     {
       ProfilerHost host(presetJson, blk, 3, "full");
-      bb.multicoreUs = host.benchmarkMedian();
+      const auto [med, p95] = host.benchmarkMedianAndP95();
+      bb.multicoreUs = med;
+      bb.multicoreP95Us = p95;
       bb.multicorePct = (bb.multicoreUs / bb.budgetUs) * 100.0;
+      bb.multicoreP95Pct = (bb.multicoreP95Us / bb.budgetUs) * 100.0;
     }
     {
       ProfilerHost host(presetJson, blk, 0, "full");

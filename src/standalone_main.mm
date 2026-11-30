@@ -1517,6 +1517,10 @@ class StandaloneHost {
       }
     }
     const bool ok = startAudio(error);
+    cpuPeakPercent_.store(0.0f, std::memory_order_relaxed);
+    cpuOverrunsSincePoll_.store(0, std::memory_order_relaxed);
+    displayedCpuPeak_ = 0.0f;
+    totalCpuOverruns_ = 0;
     lastCpuUiTime_ = 0.0;
     updateCpuDisplay();
     return ok;
@@ -1836,6 +1840,11 @@ class StandaloneHost {
     lastCpuUiTime_ = now;
     const float pct = cpuLoadPercent_.load(std::memory_order_relaxed);
     const float clamped = std::max(0.0f, std::min(100.0f, pct));
+    const float windowPeak = cpuPeakPercent_.exchange(clamped, std::memory_order_relaxed);
+    const uint32_t windowOverruns = cpuOverrunsSincePoll_.exchange(0, std::memory_order_relaxed);
+    displayedCpuPeak_ = std::max({clamped, windowPeak, displayedCpuPeak_ * 0.72f});
+    if (windowOverruns > 0) totalCpuOverruns_ += windowOverruns;
+
     if (cpuLabel_) {
       cpuLabel_.stringValue = [NSString stringWithFormat:@"CPU %4.1f%%", clamped];
     }
@@ -1843,11 +1852,23 @@ class StandaloneHost {
       const CGFloat slotW = cpuBarSlot_.bounds.size.width;
       const CGFloat fillW = std::max<CGFloat>(0.0, std::min<CGFloat>(slotW, slotW * (clamped / 100.0f)));
       cpuBarFill_.frame = NSMakeRect(0, 0, fillW, cpuBarSlot_.bounds.size.height);
+      const bool danger = clamped > 80.0f || windowOverruns > 0 || displayedCpuPeak_ >= 95.0f;
+      const bool warn = clamped > 50.0f || displayedCpuPeak_ >= 75.0f;
       NSColor* fillColor =
-          clamped > 80.0f ? [NSColor colorWithSRGBRed:0.95 green:0.22 blue:0.20 alpha:1.0]
-        : clamped > 50.0f ? [NSColor colorWithSRGBRed:1.00 green:0.60 blue:0.20 alpha:1.0]
-                          : [NSColor colorWithSRGBRed:0.20 green:0.82 blue:0.96 alpha:1.0];
+          danger ? [NSColor colorWithSRGBRed:0.95 green:0.22 blue:0.20 alpha:1.0]
+        : warn   ? [NSColor colorWithSRGBRed:1.00 green:0.60 blue:0.20 alpha:1.0]
+                 : [NSColor colorWithSRGBRed:0.20 green:0.82 blue:0.96 alpha:1.0];
       cpuBarFill_.layer.backgroundColor = fillColor.CGColor;
+      const double budgetUs = sampleRate_ > 0.0 ? (static_cast<double>(bufferSize_) / sampleRate_) * 1.0e6 : 0.0;
+      NSString* tip = [NSString stringWithFormat:
+          @"Audio DSP Load — Avg: %.1f%% · Peak callback: %.1f%% (Budget: %.0f µs @ %u smp / %.1f kHz)%@",
+          clamped, displayedCpuPeak_, budgetUs, bufferSize_, sampleRate_ / 1000.0,
+          totalCpuOverruns_ > 0
+              ? [NSString stringWithFormat:@" · Overruns (>100%%): %llu",
+                                           static_cast<unsigned long long>(totalCpuOverruns_)]
+              : @""];
+      if (cpuLabel_) cpuLabel_.toolTip = tip;
+      if (cpuBarSlot_.superview) cpuBarSlot_.superview.toolTip = tip;
     }
     if (window_) {
       NSString* inName = [NSString stringWithUTF8String:activeInputDeviceName_.c_str()] ?: @"Default Input";
@@ -1856,9 +1877,10 @@ class StandaloneHost {
       NSString* chSuffix = (activeInputChannelCount_ > 1)
           ? (ch < 0 ? @" (In 1+2)" : [NSString stringWithFormat:@" (In %d)", ch + 1])
           : @"";
-      window_.subtitle = [NSString stringWithFormat:@"%@%@ → %@ · %.1f kHz · %u smp · CPU %.1f%%",
+      window_.subtitle = [NSString stringWithFormat:@"%@%@ → %@ · %.1f kHz · %u smp · CPU %.1f%% (Pk %.0f%%)",
                                                     inName, chSuffix, outName,
-                                                    sampleRate_ / 1000.0, bufferSize_, clamped];
+                                                    sampleRate_ / 1000.0, bufferSize_,
+                                                    clamped, std::min(999.0f, displayedCpuPeak_)];
     }
   }
 
@@ -1972,10 +1994,6 @@ class StandaloneHost {
     } guard{renderState_};
 
     const auto t0 = std::chrono::steady_clock::now();
-    // The helper arrives after capture and amp processing. Use the remaining
-    // callback budget, reserving 10% for blending/EQ/FX, not a fresh full period.
-    const uint64_t cabinetDeadline = mach_absolute_time() +
-        static_cast<uint64_t>(frames * audioTicksPerFrame_ * 0.9);
 
     if (useSplitInputUnit_) {
       if (inputUnit_) {
@@ -2012,6 +2030,11 @@ class StandaloneHost {
     worker_.applyResponses();
     buildControlSequence();
     resetSequence(notifyBuffer_, kAtomBufferSize - sizeof(LV2_Atom));
+    // Measure the DSP deadline after AudioUnitRender input capture: CabinetWorker
+    // already enforces its own 100 us post-cab safety window, while PolyphaseWorker
+    // avoids prematurely rejecting helpers into 1-core serial fallback on 32-sample buffers.
+    const uint64_t cabinetDeadline = mach_absolute_time() +
+        static_cast<uint64_t>(frames * audioTicksPerFrame_);
     plugin_->process(frames, cabinetDeadline);
     collectNotifications();
     rigRiffRecorderPushPair(input_.data(), output_.data(), outputR_.data(), frames, sampleRate_,
@@ -2100,9 +2123,14 @@ class StandaloneHost {
       const double elapsedSec = std::chrono::duration<double>(t1 - t0).count();
       const double budgetSec = static_cast<double>(frames) / sampleRate_;
       if (budgetSec > 0.0) {
-        float pct = static_cast<float>((elapsedSec / budgetSec) * 100.0);
-        if (pct < 0.0f) pct = 0.0f;
-        if (pct > 100.0f) pct = 100.0f;
+        const float rawPct = std::max(0.0f, static_cast<float>((elapsedSec / budgetSec) * 100.0));
+        float prevPeak = cpuPeakPercent_.load(std::memory_order_relaxed);
+        while (rawPct > prevPeak &&
+               !cpuPeakPercent_.compare_exchange_weak(prevPeak, rawPct, std::memory_order_relaxed)) {}
+        if (rawPct >= 100.0f) {
+          cpuOverrunsSincePoll_.fetch_add(1, std::memory_order_relaxed);
+        }
+        const float pct = std::min(100.0f, rawPct);
         const float prev = cpuLoadPercent_.load(std::memory_order_relaxed);
         const float smoothed = prev <= 0.001f ? pct : (0.95f * prev + 0.05f * pct);
         cpuLoadPercent_.store(smoothed, std::memory_order_relaxed);
@@ -2542,6 +2570,10 @@ class StandaloneHost {
   StandaloneAnimatedAmpView* __weak headerAmpView_ = nil;
   StandaloneAnimatedAmpView* __weak dockAmpView_ = nil;
   std::atomic<float> cpuLoadPercent_{0.0f};
+  std::atomic<float> cpuPeakPercent_{0.0f};
+  std::atomic<uint32_t> cpuOverrunsSincePoll_{0};
+  float displayedCpuPeak_ = 0.0f;
+  uint64_t totalCpuOverruns_ = 0;
   std::atomic<float> signalLevel_{0.0f};
   std::atomic<bool> ampIconsVisible_{true};
   std::atomic<bool> outputRecording_{false};
