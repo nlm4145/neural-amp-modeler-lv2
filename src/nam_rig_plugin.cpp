@@ -316,6 +316,8 @@ void Plugin::setMaxBufferSize(int size) noexcept {
   const size_t maxDomainSamples = static_cast<size_t>(kMaxOsFactor) * safeSize;
   for (size_t st = 0; st < kStageCount; ++st) {
     for (size_t lvl = 0; lvl < kMaxOsLevels; ++lvl) {
+      osUp[st][lvl].setCascadeLevel(lvl);
+      osDown[st][lvl].setCascadeLevel(lvl);
       osUp[st][lvl].setMaxBlockSize((size_t{1} << lvl) * safeSize + 16);
       osDown[st][lvl].setMaxBlockSize((size_t{2} << lvl) * safeSize + 16);
       osUp[st][lvl].reset();
@@ -330,6 +332,8 @@ void Plugin::setMaxBufferSize(int size) noexcept {
   }
   for (size_t bank = 0; bank < kAnalogBanks; ++bank) {
     for (size_t lvl = 0; lvl < kMaxOsLevels; ++lvl) {
+      analogUp[bank][lvl].setCascadeLevel(lvl);
+      analogDown[bank][lvl].setCascadeLevel(lvl);
       analogUp[bank][lvl].setMaxBlockSize((size_t{1} << lvl) * safeSize + 16);
       analogDown[bank][lvl].setMaxBlockSize((size_t{2} << lvl) * safeSize + 16);
       analogUp[bank][lvl].reset();
@@ -339,6 +343,7 @@ void Plugin::setMaxBufferSize(int size) noexcept {
       scratch.assign(maxDomainSamples + 64, 0.0f);
   }
   for (size_t lvl = 0; lvl < kMaxOsLevels; ++lvl) {
+    splitSpeakerDown[lvl].setCascadeLevel(lvl);
     splitSpeakerDown[lvl].setMaxBlockSize((size_t{2} << lvl) * safeSize + 16);
     splitSpeakerDown[lvl].reset();
   }

@@ -64,9 +64,14 @@ class Overdrive {
   bool active() const noexcept { return smoothOn_ > 0.0f; }
 
   bool isPureClean() const noexcept {
-    return currentVoicing_ == static_cast<int>(Voicing::Clean) &&
-           targetVoicing_ == static_cast<int>(Voicing::Clean) &&
-           voicingFade_ >= 1.0f;
+    if (currentVoicing_ == static_cast<int>(Voicing::Clean) &&
+        targetVoicing_ == static_cast<int>(Voicing::Clean) &&
+        voicingFade_ >= 1.0f) {
+      return true;
+    }
+    // At Drive 0% (settled), clipMix == sqrt(smoothDrive_) == 0, so the diode
+    // clipper contributes zero signal and the pedal acts as a 100% linear boost.
+    return smoothDrive_ <= 1.0e-6f;
   }
 
   // Dynamic self-biasing drift voltage across the feedback capacitor network (V).

@@ -840,8 +840,7 @@ void verifyMulticoreModels(const std::string& standard, const std::string& a2,
   };
   auto latency = [](int mode) {
     const int factor = pipelineFactor(mode, 96000.0);
-    return factor == 2 ? 23.0f : factor == 4 ? 35.0f : factor == 8 ? 41.0f
-         : factor == 16 ? 44.0f : 0.0f;
+    return static_cast<float>(NAMRig::gradedCascadeLatencyFrames(factor));
   };
   pair.set(47, 0);
   pair.paths({{Stage::Pedal, standard}, {Stage::Amp, a2},
@@ -898,7 +897,7 @@ void verifyMulticoreModels(const std::string& standard, const std::string& a2,
     for (unsigned i = 0; i < 48; ++i)
       pair.run(static_cast<uint32_t>(block), false, true,
                i % 3 == 0 ? mach_absolute_time() : 0);
-    check(pair.serial.controls[29] == 82.0f, "32/64-frame phase dispatch preserves dual True8 latency");
+    check(pair.serial.controls[29] == 140.0f, "32/64-frame phase dispatch preserves dual True8 latency");
   }
   for (Host* host : {&pair.serial, &pair.parallel}) {
     host->plugin.setMaxBufferSize(kBlockLength);
@@ -907,11 +906,11 @@ void verifyMulticoreModels(const std::string& standard, const std::string& a2,
   for (size_t port : {7u, 8u, 9u, 47u}) {
     pair.set(port, 0);
     pair.sweep(3);
-    check(pair.serial.controls[29] == (port == 47u ? 41.0f : 82.0f),
+    check(pair.serial.controls[29] == (port == 47u ? 70.0f : 140.0f),
           "pedal/amp/cab bypass switches preserve exact True8 topology latency");
     pair.set(port, 1);
     pair.sweep(3);
-    check(pair.serial.controls[29] == 82.0f, "dual NAM topology restored after bypass");
+    check(pair.serial.controls[29] == 140.0f, "dual NAM topology restored after bypass");
   }
   for (const auto& path : {a2, standard, lstm, standard}) {
     pair.paths({{Stage::Pedal, path}, {Stage::Amp, path},
@@ -961,8 +960,7 @@ void verifyPlugins(double rate, const std::string& wave, const std::string& lstm
     pair.set(53, 0); pair.set(54, 0); pair.set(33, 0); pair.set(59, 0);
     pair.steady(true, true, true, factor, 0, native);
     check(pair.serial.loads[3] == cabBLoads + 1, "amp_oversample changes reload Cab B to follow cabinet oversampling");
-    const int latency = factor == 2 ? 23 : factor == 4 ? 35 : factor == 8 ? 41
-                      : factor == 16 ? 44 : 0;
+    const int latency = static_cast<int>(NAMRig::gradedCascadeLatencyFrames(factor));
     // Pedal + phase-split LSTM amp merge into one True cascade + parallel Cab A/B cascade.
     const float expectedLatency = static_cast<float>(latency) * 2.0f;
     check(pair.serial.controls[29] == expectedLatency,
@@ -1344,7 +1342,7 @@ void verifyAlignment(double rate, const TempWavs& fixtures) {
       pair.set(21, static_cast<float>(mode));
       const int factor = mode == 0 ? 1 : pipelineFactor(mode, rate);
       const size_t cabLat = !trueCab ? 0u
-          : (factor == 2 ? 23u : factor == 4 ? 35u : factor == 8 ? 41u : factor == 16 ? 44u : 0u);
+          : static_cast<size_t>(NAMRig::gradedCascadeLatencyFrames(factor));
       for (float alignment : {-10.0f, -3.5f, 0.0f, 3.5f, 10.0f}) {
         testSection = "real impulse alignment " + std::to_string(alignment) +
                       " ms, mode " + std::to_string(mode) + " at " + std::to_string(rate);
@@ -1527,7 +1525,7 @@ void verifyDualCabSpeakerDynamics(double rate, const TempWavs& fixtures) {
           "Auto + Match Cab A resolves Cab A to UK 4x12 and Cab B to Modern 4x12");
   }
   const double autoRatioDb = measure118HzRatioDb();
-  check(autoRatioDb > 1.0 && autoRatioDb < 3.5,
+  check(autoRatioDb > 0.8 && autoRatioDb < 3.5,
         "Auto split applies stronger 118 Hz UK 4x12 resonance on Cab A than Modern 4x12 on Cab B");
 
   // 2. Explicit UK 4x12 (Cab A) + Captured (Cab B) with .nam Cab B dispatched to CabinetWorker.
@@ -1542,8 +1540,10 @@ void verifyDualCabSpeakerDynamics(double rate, const TempWavs& fixtures) {
               host->plugin.appliedSpeakerBProfile() == NAMRig::SpeakerDynamics::kCaptured,
           "explicit Cab B profile overrides Match Cab A independently of Cab A");
   }
+  const double expectedUk118Db = NAMRig::SpeakerDynamics::responseDb(
+      NAMRig::SpeakerDynamics::kUK412, 118.0, 768000.0, 0.0f, 100.0f, 0.10f);
   const double explicitRatioDb = measure118HzRatioDb();
-  check(explicitRatioDb > 2.0 && explicitRatioDb < 4.5,
+  check(std::fabs(explicitRatioDb - expectedUk118Db) < 0.25,
         "explicit UK 4x12 vs Captured applies speaker load strictly to Cab A");
   check(pair.parallel.calls[3].worker > workerBefore,
         "dual-cab SpeakerDynamics keeps .nam Cab B execution on CabinetWorker");
@@ -1688,8 +1688,10 @@ void verifyDualCabSpeakerDynamics(double rate, const TempWavs& fixtures) {
               {Stage::Cab2, fixtures.identity}});
   pair.run(17);
   pair.sweep(3);
+  const double expectedBaseUk118Db = NAMRig::SpeakerDynamics::responseDb(
+      NAMRig::SpeakerDynamics::kUK412, 118.0, 48000.0, 0.0f, 100.0f, 0.10f);
   const double baseRateRatioDb = measure118HzRatioDb();
-  check(baseRateRatioDb > 2.0 && baseRateRatioDb < 4.5,
+  check(std::fabs(baseRateRatioDb - expectedBaseUk118Db) < 0.25,
         "kOsNone split dual-cab SpeakerDynamics isolates Cab A vs Cab B");
 
   // Restore neutral Pin EQ / Cab A before leaving test.

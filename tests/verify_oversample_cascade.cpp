@@ -50,8 +50,14 @@ int main() {
     // approach (every level sized for the largest block it could ever see).
     std::array<Up2x, 3> ups;
     std::array<Down2x, 3> downs;
-    for (auto& u : ups) u.setMaxBlockSize(8 * 8192);
-    for (auto& d : downs) d.setMaxBlockSize(8 * 8192);
+    for (size_t l = 0; l < 3; ++l) {
+      ups[l].setCascadeLevel(l);
+      downs[l].setCascadeLevel(l);
+      ups[l].setMaxBlockSize(8 * 8192);
+      downs[l].setMaxBlockSize(8 * 8192);
+      ups[l].reset();
+      downs[l].reset();
+    }
     std::vector<float> bufA(8192 * 8 + 64), bufB(8192 * 8 + 64);
     float* bufs[2] = {bufA.data(), bufB.data()};
 
@@ -119,6 +125,8 @@ int main() {
     std::array<Up2x, kLevels> ups;
     std::array<Down2x, kLevels> downs;
     for (size_t l = 0; l < kLevels; ++l) {
+      ups[l].setCascadeLevel(l);
+      downs[l].setCascadeLevel(l);
       ups[l].setMaxBlockSize((size_t{1} << l) * kMaxBlk + 16);
       downs[l].setMaxBlockSize((size_t{2} << l) * kMaxBlk + 16);
       ups[l].reset();
@@ -156,6 +164,46 @@ int main() {
                   "True-32x linear round trip == 0.5*x (worst %.2e, max domain %zu)",
                   worst, maxDomain);
     CHECK(worst < 1e-3 && maxDomain > 1000, msg);
+  }
+
+  // --- 4. Graded Stage-0 Nyquist stopband & 26.5 kHz foldback rejection ---
+  {
+    size_t len0 = 0;
+    const float* h0 = NAMRig::cascadeStageProto(0, &len0);
+    const int half0 = static_cast<int>((len0 - 1) / 2);
+    auto protoDbAt = [&](double hz, double fs2) {
+      double re = 0.0, im = 0.0;
+      for (size_t i = 0; i < len0; ++i) {
+        const double m = static_cast<double>(static_cast<int>(i) - half0);
+        const double w = 2.0 * M_PI * hz * m / fs2;
+        re += h0[i] * std::cos(w);
+        im -= h0[i] * std::sin(w);
+      }
+      return 20.0 * std::log10(std::max(1.0e-15, std::hypot(re, im)));
+    };
+    const double pb18k = std::fabs(protoDbAt(18000.0, 96000.0));
+    const double pb20k = std::fabs(protoDbAt(20000.0, 96000.0));
+    const double nyq24k = protoDbAt(24000.0, 96000.0);
+    const double sb28k = protoDbAt(28000.0, 96000.0);
+    CHECK(len0 == 119 && pb18k < 0.002 && pb20k < 0.12 && nyq24k < -85.0 && sb28k < -95.0,
+          "Stage-0 119-tap Nyquist low-pass: flat to 20 kHz, < -85 dB at 24 kHz Nyquist, < -95 dB >= 28 kHz");
+
+    // Feed a 26.5 kHz ultrasonic distortion product into graded Down2x[0] at 96 kHz:
+    // must fold back below -90 dB (vs -19.7 dB for a 47-tap half-band).
+    Down2x dn0;
+    dn0.setCascadeLevel(0);
+    const size_t n2x = 16384;
+    dn0.setMaxBlockSize(n2x);
+    dn0.reset();
+    std::vector<float> u26k(n2x), dec(n2x / 2 + 16, 0.0f);
+    for (size_t i = 0; i < n2x; ++i)
+      u26k[i] = static_cast<float>(std::sin(2.0 * M_PI * 26500.0 * static_cast<double>(i) / 96000.0));
+    const size_t got = dn0.process(u26k.data(), n2x, dec.data());
+    double peakFold = 0.0;
+    for (size_t i = 512; i + 512 < got; ++i)
+      peakFold = std::max(peakFold, static_cast<double>(std::fabs(dec[i])));
+    const double foldDb = 20.0 * std::log10(std::max(1.0e-15, peakFold));
+    CHECK(foldDb < -90.0, "Stage-0 Down2x suppresses 26.5 kHz transition-band alias foldback below -90 dB");
   }
 
   std::printf(g_fail ? "\nFAILED (%d)\n" : "\nALL PASSED (0 failures)\n", g_fail);

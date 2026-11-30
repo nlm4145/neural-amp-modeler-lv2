@@ -748,7 +748,7 @@ private:
   // largest cumulative deficit of the converters at any block parity, measured
   // impulse-through. The output queue below turns that into an exact delay.
   static uint32_t nativeLatencyFrames(int decimation) {
-    return decimation == 2 ? 47u : decimation == 4 ? 141u : decimation == 8 ? 329u : 0u;
+    return gradedNativeLatencyFrames(decimation);
   }
 
   // DOWN(decimation) -> body(domain, count, nativeRate) -> UP(decimation) on
@@ -873,15 +873,13 @@ private:
   // incoming rate, so the Element menu keeps affecting them (user decision).
   static constexpr double kTrueBaseRate = 96000.0;   // Element session rate
 
-  // Fixed pipeline delay of one True cascade, in base-rate frames, measured
-  // impulse-through (block-size independent): each 2x pair holds back 23
-  // samples at ITS input rate, so 2x = 23, 4x = 35, 8x = 41, 16x = 44,
-  // 32x = 45.
+  // Fixed pipeline delay of one graded True cascade, in base-rate frames,
+  // measured impulse-through (block-size independent):
+  //   2x = 59, 4x = 67, 8x = 70, 16x = 71, 32x = 71.
   // Summed per active group and reported on the lv2:latency port so the
   // host's delay compensation keeps parallel paths phase-aligned.
   static uint32_t cascadeLatencyFrames(int factor) {
-    return factor == 2 ? 23u : factor == 4 ? 35u : factor == 8 ? 41u
-         : factor == 16 ? 44u : factor == 32 ? 45u : 0u;
+    return gradedCascadeLatencyFrames(factor);
   }
 
   // 0 = not a TRUE mode (base-rate path). Otherwise the pipeline factor for

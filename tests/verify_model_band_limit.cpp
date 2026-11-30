@@ -156,21 +156,23 @@ int main() {
           "24 kHz cutoff is clamped below 0.5 * modelRate (48k and 44.1k)");
   }
 
-  // Auto inter-stage 6th-order Bessel preserves transient dynamics (minimal overshoot)
-  // while attenuating ultrasonic harmonics from upstream clipping stages.
+  // Auto inter-stage 8th-order Transitional Butterworth-Bessel-Cauer preserves
+  // transient dynamics (< 0.1 dB overshoot) while deeply attenuating the
+  // model's mirrored ultrasonic passband (30..72 kHz).
   {
-    const auto bessel = ModelBandLimit::autoInterStageParams(48000.0);
-    const double pass5k = ModelBandLimit::responseDb(5000.0, 384000.0, 48000.0, bessel);
-    const double stop36k = ModelBandLimit::responseDb(36000.0, 384000.0, 48000.0, bessel);
-    const double stop48k = ModelBandLimit::responseDb(48000.0, 384000.0, 48000.0, bessel);
-    const double stop72k = ModelBandLimit::responseDb(72000.0, 384000.0, 48000.0, bessel);
-    check(pass5k > -0.45 && stop36k < -22.0 && stop48k < -35.0 && stop72k < -50.0,
-          "auto inter-stage Bessel6 stays flat in guitar band and attenuates ultrasonics");
+    const auto interStage = ModelBandLimit::autoInterStageParams(48000.0);
+    const double pass5k = ModelBandLimit::responseDb(5000.0, 384000.0, 48000.0, interStage);
+    const double pass10k = ModelBandLimit::responseDb(10000.0, 384000.0, 48000.0, interStage);
+    const double stop36k = ModelBandLimit::responseDb(36000.0, 384000.0, 48000.0, interStage);
+    const double stop48k = ModelBandLimit::responseDb(48000.0, 384000.0, 48000.0, interStage);
+    const double stop72k = ModelBandLimit::responseDb(72000.0, 384000.0, 48000.0, interStage);
+    check(pass5k > -0.40 && pass10k > -1.40 && stop36k < -37.0 && stop48k < -40.0 && stop72k < -58.0,
+          "auto inter-stage TBB8-Cauer stays flat in guitar band and deeply attenuates mirrored ultrasonics");
 
     // Prime the 5 ms fade with zeros, then feed a clipped OD palm-mute waveform.
     ModelBandLimit flt;
     std::vector<float> prime(4096, 0.0f);
-    flt.process(prime.data(), prime.size(), 384000.0, 48000.0, true, bessel);
+    flt.process(prime.data(), prime.size(), 384000.0, 48000.0, true, interStage);
     std::vector<float> od(4000);
     float rawPeak = 0.0f;
     for (size_t i = 0; i < od.size(); ++i) {
@@ -180,12 +182,12 @@ int main() {
       od[i] = static_cast<float>(v);
       rawPeak = std::max(rawPeak, std::fabs(od[i]));
     }
-    flt.process(od.data(), od.size(), 384000.0, 48000.0, true, bessel);
+    flt.process(od.data(), od.size(), 384000.0, 48000.0, true, interStage);
     float filtPeak = 0.0f;
     for (float s : od) filtPeak = std::max(filtPeak, std::fabs(s));
     const double peakBoostDb = 20.0 * std::log10(static_cast<double>(filtPeak) / rawPeak);
     check(peakBoostDb < 0.1,
-          "auto inter-stage Bessel6 adds < 0.1 dB peak overshoot on clipped OD edges");
+          "auto inter-stage TBB8-Cauer adds < 0.1 dB peak overshoot on clipped OD edges");
   }
 
   std::printf("%s\n", failures ? "FAILED" : "verify_model_band_limit: all checks passed");

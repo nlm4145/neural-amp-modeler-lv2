@@ -288,7 +288,10 @@ void testT11ModelRateResampling(const TempDir& tmp) {
   const double magPeak = measureTone(1002.273);
   const double notchEnhDb = toDb(magNotch / std::max(1.0e-9, magPeak));
   check(notchEnhDb < -25.0, "T1.1 resampled 44.1k WaveNet @ True 8x preserves exact 501 Hz notch", notchEnhDb, true);
-  check(std::fabs(latEnh - 124.0f) <= 1.0f, "T1.1 reports exact rational + True 8x latency (~124 frames)", latEnh, true);
+  const float expectedT11Lat = static_cast<float>(
+      76 + std::lround(NAMRig::gradedCascadeLatencyFrames(16) * 48000.0 / 44100.0));
+  check(std::fabs(latEnh - expectedT11Lat) <= 1.0f,
+        "T1.1 reports exact rational + True 8x latency (~153 frames)", latEnh, true);
 }
 
 // ---- Test 2: T1.2 Inter-Stage DC Blocking ----
@@ -342,16 +345,20 @@ void testT13BandLimit() {
   const double pb5k = measureGainDb(5000.0);
   const double sb36kEnh = measureGainDb(36000.0);
   const double sb48kEnh = measureGainDb(48000.0);
-  check(pb5k > -0.5, "T1.3 14.5 kHz Bessel6 preserves 5 kHz guitar top-end (> -0.5 dB)", pb5k, true);
-  check(sb36kEnh < -22.0, "T1.3 rejects 36 kHz image content by > 22 dB", sb36kEnh, true);
-  check(sb48kEnh < -35.5, "T1.3 suppresses 48 kHz ultrasonic content by > 35.5 dB", sb48kEnh, true);
+  check(pb5k > -0.45, "T1.3 TBB8-Cauer inter-stage filter preserves 5 kHz guitar top-end (> -0.45 dB)", pb5k, true);
+  check(sb36kEnh < -37.0, "T1.3 rejects 36 kHz mirrored-passband content by > 37 dB", sb36kEnh, true);
+  check(sb48kEnh < -40.0, "T1.3 suppresses 48 kHz ultrasonic content by > 40 dB", sb48kEnh, true);
 
-  // Verify Clean OD is flagged pure clean while TS at Drive 50% is nonlinear
-  Overdrive odClean, odTs;
+  // Verify Clean OD and Drive 0% clean boost report isPureClean() == true while TS @ Drive 50% is nonlinear
+  Overdrive odClean, odTsZero, odTs;
   std::vector<float> x(256, 0.1f);
   odClean.process(x.data(), x.size(), 48000.0, 50.0f, 50.0f, 3.0f, 720.0f, 4.0f, true);
+  std::fill(x.begin(), x.end(), 0.1f);
+  odTsZero.process(x.data(), x.size(), 48000.0, 0.0f, 50.0f, 6.0f, 720.0f, 0.0f, true);
+  std::fill(x.begin(), x.end(), 0.1f);
   odTs.process(x.data(), x.size(), 48000.0, 50.0f, 50.0f, 3.0f, 720.0f, 0.0f, true);
   check(odClean.isPureClean(), "Overdrive Clean voicing reports isPureClean() == true");
+  check(odTsZero.isPureClean(), "Overdrive TS voicing @ Drive 0% (distortionless boost) reports isPureClean() == true");
   check(!odTs.isPureClean(), "Overdrive TS voicing @ Drive 50% reports isPureClean() == false");
 }
 

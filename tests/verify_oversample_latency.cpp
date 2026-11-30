@@ -16,10 +16,14 @@ static int g_fail = 0;
     else { ++g_fail; std::printf("  FAIL  %s\n", msg); }    \
   } while (0)
 
-static int measure(int levels, int block) {
+static int measure(int levels, int block, bool graded) {
   NAMRig::Up2x up[5];
   NAMRig::Down2x dn[5];
   for (int l = 0; l < 5; ++l) {
+    if (graded) {
+      up[l].setCascadeLevel((size_t)l);
+      dn[l].setCascadeLevel((size_t)l);
+    }
     up[l].setMaxBlockSize(((size_t)1 << l) * (size_t)block + 16);
     dn[l].setMaxBlockSize(((size_t)2 << l) * (size_t)block + 16);
     up[l].reset();
@@ -59,18 +63,34 @@ static int measure(int levels, int block) {
 }
 
 int main() {
-  const int expected[5] = {23, 35, 41, 44, 45};  // == Plugin::cascadeLatencyFrames
+  for (int levels = 1; levels <= 5; ++levels) {
+    const int factor = 1 << levels;
+    const int expectedGraded = (int)NAMRig::gradedCascadeLatencyFrames(factor);
+    bool okGraded = true;
+    int gotGraded = -1;
+    for (int block : {512, 137, 64, 32, 17, 1}) {
+      gotGraded = measure(levels, block, true);
+      if (gotGraded != expectedGraded) okGraded = false;
+    }
+    char msg[128];
+    std::snprintf(msg, sizeof(msg),
+                  "Graded True %dx delay == %d frames at all block sizes (got %d)",
+                  factor, expectedGraded, gotGraded);
+    CHECK(okGraded, msg);
+  }
+
+  const int expectedLegacy[5] = {23, 35, 41, 44, 45};
   for (int levels = 1; levels <= 5; ++levels) {
     bool ok = true;
     int got = -1;
     for (int block : {512, 137, 64, 32, 17, 1}) {
-      got = measure(levels, block);
-      if (got != expected[levels - 1]) ok = false;
+      got = measure(levels, block, false);
+      if (got != expectedLegacy[levels - 1]) ok = false;
     }
-    char msg[96];
+    char msg[128];
     std::snprintf(msg, sizeof(msg),
-                  "True %dx delay == %d frames at all block sizes (got %d)",
-                  1 << levels, expected[levels - 1], got);
+                  "Default Half-Band %dx delay == %d frames at all block sizes (got %d)",
+                  1 << levels, expectedLegacy[levels - 1], got);
     CHECK(ok, msg);
   }
   std::printf(g_fail ? "\nFAILED (%d)\n" : "\nALL PASSED (0 failures)\n", g_fail);
