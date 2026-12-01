@@ -126,5 +126,60 @@ int main() {
     return 1;
   }
   std::puts("  PASS  smooth follower preserves pick transient crest");
+
+  // #3 Upgrades: MonoCompressor click-free bypass + 82 Hz / 55 Hz bass ripple THD reduction.
+  {
+    constexpr double kPi = 3.14159265358979323846;
+    const double rate = 48000.0;
+    const size_t n = 48000;
+    // 1. Click-free MonoCompressor bypass toggle mid-waveform.
+    std::vector<float> sig(n, 0.5f);
+    NAMRig::MonoCompressor mono;
+    mono.initialize(rate);
+    mono.process(sig.data(), n / 2, 85.0f, 5.0f, 80.0f, true, true);
+    const float lastCompressed = sig[n / 2 - 1];
+    mono.process(sig.data() + n / 2, n / 2, 85.0f, 5.0f, 80.0f, false, true);
+    if (std::fabs(sig[n / 2] - lastCompressed) > 0.002f || sig.back() != 0.5f) {
+      std::fprintf(stderr, "MonoCompressor bypass step too large: %.6f -> %.6f, end=%.6f\n",
+                   lastCompressed, sig[n / 2], sig.back());
+      ++failures;
+    }
+
+    // 2. 55 Hz Drop-A / 82 Hz low-E 3rd-harmonic envelope ripple IMD suppression.
+    auto measureH3Ratio = [&](double freq, bool enhanced) {
+      std::vector<float> l(n), r(n);
+      for (size_t i = 0; i < n; ++i) {
+        l[i] = r[i] = static_cast<float>(0.45 * std::sin(2.0 * kPi * freq * i / rate));
+      }
+      NAMRig::StereoCompressor c;
+      c.initialize(rate);
+      c.process(l.data(), r.data(), static_cast<uint32_t>(n), 80.0f, 2.0f, 60.0f, true, enhanced);
+      auto dftMag = [&](double hFreq) {
+        double re = 0.0, im = 0.0;
+        for (size_t i = n / 2; i < n; ++i) {
+          const double ph = 2.0 * kPi * hFreq * i / rate;
+          re += l[i] * std::cos(ph);
+          im -= l[i] * std::sin(ph);
+        }
+        return std::hypot(re, im);
+      };
+      return 20.0 * std::log10(dftMag(3.0 * freq) / std::max(1.0e-12, dftMag(freq)));
+    };
+    const double h3Leg82 = measureH3Ratio(82.0, false);
+    const double h3Enh82 = measureH3Ratio(82.0, true);
+    const double h3Leg55 = measureH3Ratio(55.0, false);
+    const double h3Enh55 = measureH3Ratio(55.0, true);
+    if (!(h3Enh82 < h3Leg82 - 10.0 && h3Enh55 < h3Leg55 - 10.0)) {
+      std::fprintf(stderr, "bass ripple H3 not reduced enough: 82Hz %.1f -> %.1f dBc, 55Hz %.1f -> %.1f dBc\n",
+                   h3Leg82, h3Enh82, h3Leg55, h3Enh55);
+      ++failures;
+    }
+    if (failures) {
+      std::fprintf(stderr, "FAIL #3 compressor upgrades (%d failures)\n", failures);
+      return 1;
+    }
+    std::printf("  PASS  MonoCompressor click-free bypass & bass ripple H3 cut (82Hz %.1f->%.1f dBc, 55Hz %.1f->%.1f dBc)\n",
+                h3Leg82, h3Enh82, h3Leg55, h3Enh55);
+  }
   return 0;
 }

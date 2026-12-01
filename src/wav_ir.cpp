@@ -812,37 +812,36 @@ void WavIR::process(float* samples, uint32_t count, int normalizationMode) noexc
   }
 }
 
-float WavIR::nominalLowBandDelayCoherence(float alignmentMs) noexcept {
+float WavIR::nominalLowBandDelayCoherence(float alignmentMs, bool enhanced) noexcept {
   if (alignmentMs == 0.0f) return 1.0f;
   const double tau = static_cast<double>(alignmentMs) * 0.001;
-  double sum = 0.0;
+  double sum = 0.0, wSum = 0.0;
   for (size_t b = 0; b < LowBandSignature::kBins; ++b) {
     const double t = static_cast<double>(b) /
                      static_cast<double>(LowBandSignature::kBins - 1);
     const double hz = LowBandSignature::kMinHz +
                       t * (LowBandSignature::kMaxHz - LowBandSignature::kMinHz);
-    sum += std::cos(2.0 * kPi * hz * tau);
+    const double w = enhanced ? (1.0 / std::sqrt(hz)) : 1.0;
+    sum += w * std::cos(2.0 * kPi * hz * tau);
+    wSum += w;
   }
-  return std::max(-1.0f, std::min(1.0f,
-      static_cast<float>(sum / static_cast<double>(LowBandSignature::kBins))));
+  return std::max(-1.0f, std::min(1.0f, static_cast<float>(sum / std::max(1.0e-12, wSum))));
 }
 
 float WavIR::lowBandCoherence(const WavIR* irA, const WavIR* irB,
-                              float alignmentMs) noexcept {
-  if (!irA || !irB) return nominalLowBandDelayCoherence(alignmentMs);
+                              float alignmentMs, bool enhanced) noexcept {
+  if (!irA || !irB) return nominalLowBandDelayCoherence(alignmentMs, enhanced);
   const auto& sigA = irA->lowBandSignature();
   const auto& sigB = irB->lowBandSignature();
-  const double denom = std::sqrt(static_cast<double>(sigA.energy) *
-                                 static_cast<double>(sigB.energy));
-  if (denom <= 1.0e-18) return nominalLowBandDelayCoherence(alignmentMs);
 
   const double tau = static_cast<double>(alignmentMs) * 0.001;
-  double realSum = 0.0;
+  double realSum = 0.0, energyA = 0.0, energyB = 0.0;
   for (size_t b = 0; b < LowBandSignature::kBins; ++b) {
     const double t = static_cast<double>(b) /
                      static_cast<double>(LowBandSignature::kBins - 1);
     const double hz = LowBandSignature::kMinHz +
                       t * (LowBandSignature::kMaxHz - LowBandSignature::kMinHz);
+    const double w = enhanced ? (1.0 / std::sqrt(hz)) : 1.0;
     const double phase = 2.0 * kPi * hz * tau;
     const double c = std::cos(phase);
     const double s = std::sin(phase);
@@ -850,20 +849,22 @@ float WavIR::lowBandCoherence(const WavIR* irA, const WavIR* irB,
     const double aIm = sigA.im[b];
     const double bRe = sigB.re[b];
     const double bIm = sigB.im[b];
-    // Re((A * conj(B)) * exp(+j * 2*pi*f*tau)):
-    // tau > 0 delays B -> phase shift exp(-j*w*tau) on B -> exp(+j*w*tau) on conj(B).
-    // tau < 0 delays A -> phase shift exp(+j*w*tau) on A (since tau < 0).
+    energyA += w * (aRe * aRe + aIm * aIm);
+    energyB += w * (bRe * bRe + bIm * bIm);
     const double prodRe = aRe * bRe + aIm * bIm;
     const double prodIm = aIm * bRe - aRe * bIm;
-    realSum += prodRe * c - prodIm * s;
+    realSum += w * (prodRe * c - prodIm * s);
   }
+  const double denom = std::sqrt(energyA * energyB);
+  if (denom <= 1.0e-18) return nominalLowBandDelayCoherence(alignmentMs, enhanced);
   const double rho = realSum / denom;
   return std::max(-1.0f, std::min(1.0f, static_cast<float>(rho)));
 }
 
 WavIR::AlignmentResult WavIR::findBestAlignment(const char* pathA, const char* pathB,
                                                 double sampleRate,
-                                                bool autoTrimSilence) {
+                                                bool autoTrimSilence,
+                                                bool enhanced) {
   AlignmentResult result;
   if (!pathA || !pathA[0] || !pathB || !pathB[0]) return result;
   const double rate = sanitizeSampleRate(sampleRate);
@@ -875,36 +876,107 @@ WavIR::AlignmentResult WavIR::findBestAlignment(const char* pathA, const char* p
     const size_t lenB = std::min(tapsB.size(), maxWindow);
     if (lenA == 0 || lenB == 0) return result;
 
-    double energyA = 0.0, energyB = 0.0;
-    for (size_t i = 0; i < lenA; ++i) energyA += static_cast<double>(tapsA[i]) * tapsA[i];
-    for (size_t i = 0; i < lenB; ++i) energyB += static_cast<double>(tapsB[i]) * tapsB[i];
-    const double denom = std::sqrt(energyA * energyB);
-    if (denom <= 1.0e-18) return result;
-
     const long maxLag = std::max<long>(1, std::lround(rate * 0.010));
     std::vector<double> corr(static_cast<size_t>(2 * maxLag + 1), 0.0);
     size_t bestIdx = static_cast<size_t>(maxLag);
     double bestAbs = -1.0;
 
-    for (long lag = -maxLag; lag <= maxLag; ++lag) {
-      // Positive lag delays B: sum tapsA[n] * tapsB[n - lag]
-      const size_t nStart = lag > 0 ? static_cast<size_t>(lag) : 0;
-      const size_t nEnd = std::min(lenA, static_cast<size_t>(
-          std::max<long>(0, static_cast<long>(lenB) + lag)));
-      double sum = 0.0;
-      for (size_t n = nStart; n < nEnd; ++n) {
-        sum += static_cast<double>(tapsA[n]) *
-               static_cast<double>(tapsB[static_cast<size_t>(static_cast<long>(n) - lag)]);
+    if (enhanced) {
+      // Zero-phase guitar-body spectral weighting (75 Hz .. 3.8 kHz) via FFT
+      // cross-spectrum: ignores out-of-phase >5 kHz dustcap fizz ripples when
+      // aligning disparate mic/speaker IRs while keeping exact lag on identical IRs.
+      size_t nFft = 1024;
+      const size_t minFft = lenA + lenB + static_cast<size_t>(2 * maxLag) + 16;
+      while (nFft < minFft) nFft <<= 1;
+      const size_t halfBins = nFft / 2;
+
+      std::vector<float> bufA(nFft, 0.0f), bufB(nFft, 0.0f);
+      std::memcpy(bufA.data(), tapsA.data(), lenA * sizeof(float));
+      std::memcpy(bufB.data(), tapsB.data(), lenB * sizeof(float));
+
+      std::vector<float> aRe(halfBins, 0.0f), aIm(halfBins, 0.0f);
+      std::vector<float> bRe(halfBins, 0.0f), bIm(halfBins, 0.0f);
+      DSP::RealFFT fft(nFft);
+      fft.forward(bufA.data(), aRe.data(), aIm.data());
+      fft.forward(bufB.data(), bRe.data(), bIm.data());
+
+      auto bodyWeight = [&](double hz) noexcept -> double {
+        if (hz <= 1.0) return 0.0;
+        const double hp = (hz * hz) / (hz * hz + 75.0 * 75.0);
+        const double lp = 1.0 / (1.0 + (hz / 3800.0) * (hz / 3800.0));
+        return hp * lp;
+      };
+
+      double autoEnergyA = 0.0, autoEnergyB = 0.0;
+      std::vector<float> xRe(halfBins, 0.0f), xIm(halfBins, 0.0f);
+      // DC (re[0]) has bodyWeight(0) == 0; Nyquist (stored in im[0]):
+      xRe[0] = 0.0f;
+      const double wNyq = bodyWeight(0.5 * rate);
+      const double nyqW2 = wNyq * wNyq;
+      autoEnergyA += nyqW2 * static_cast<double>(aIm[0]) * aIm[0];
+      autoEnergyB += nyqW2 * static_cast<double>(bIm[0]) * bIm[0];
+      xIm[0] = static_cast<float>(nyqW2 * static_cast<double>(aIm[0]) * bIm[0]);
+
+      for (size_t k = 1; k < halfBins; ++k) {
+        const double hz = static_cast<double>(k) * rate / static_cast<double>(nFft);
+        const double w = bodyWeight(hz);
+        const double w2 = w * w;
+        const double ar = aRe[k], ai = aIm[k];
+        const double br = bRe[k], bi = bIm[k];
+        autoEnergyA += 2.0 * w2 * (ar * ar + ai * ai);
+        autoEnergyB += 2.0 * w2 * (br * br + bi * bi);
+        xRe[k] = static_cast<float>(w2 * (ar * br + ai * bi));
+        xIm[k] = static_cast<float>(w2 * (ai * br - ar * bi));
       }
-      const double c = sum / denom;
-      const size_t idx = static_cast<size_t>(lag + maxLag);
-      corr[idx] = c;
-      const double absC = std::fabs(c);
-      const long bestLag = static_cast<long>(bestIdx) - maxLag;
-      if (absC > bestAbs + 1.0e-9 ||
-          (std::fabs(absC - bestAbs) <= 1.0e-9 && std::abs(lag) < std::abs(bestLag))) {
-        bestAbs = absC;
-        bestIdx = idx;
+
+      const double specDenom = std::sqrt(autoEnergyA * autoEnergyB);
+      if (specDenom > 1.0e-18) {
+        std::vector<float> xTime(nFft, 0.0f);
+        fft.inverse(xRe.data(), xIm.data(), xTime.data());
+        for (long lag = -maxLag; lag <= maxLag; ++lag) {
+          const size_t fftIdx = lag >= 0 ? static_cast<size_t>(lag)
+                                         : (nFft - static_cast<size_t>(-lag));
+          const double c = static_cast<double>(xTime[fftIdx]) / specDenom;
+          const size_t idx = static_cast<size_t>(lag + maxLag);
+          corr[idx] = std::max(-1.0, std::min(1.0, c));
+          const double absC = std::fabs(corr[idx]);
+          const long bestLag = static_cast<long>(bestIdx) - maxLag;
+          if (absC > bestAbs + 1.0e-9 ||
+              (std::fabs(absC - bestAbs) <= 1.0e-9 && std::abs(lag) < std::abs(bestLag))) {
+            bestAbs = absC;
+            bestIdx = idx;
+          }
+        }
+      } else {
+        return result;
+      }
+    } else {
+      double energyA = 0.0, energyB = 0.0;
+      for (size_t i = 0; i < lenA; ++i) energyA += static_cast<double>(tapsA[i]) * tapsA[i];
+      for (size_t i = 0; i < lenB; ++i) energyB += static_cast<double>(tapsB[i]) * tapsB[i];
+      const double denom = std::sqrt(energyA * energyB);
+      if (denom <= 1.0e-18) return result;
+
+      for (long lag = -maxLag; lag <= maxLag; ++lag) {
+        // Positive lag delays B: sum tapsA[n] * tapsB[n - lag]
+        const size_t nStart = lag > 0 ? static_cast<size_t>(lag) : 0;
+        const size_t nEnd = std::min(lenA, static_cast<size_t>(
+            std::max<long>(0, static_cast<long>(lenB) + lag)));
+        double sum = 0.0;
+        for (size_t n = nStart; n < nEnd; ++n) {
+          sum += static_cast<double>(tapsA[n]) *
+                 static_cast<double>(tapsB[static_cast<size_t>(static_cast<long>(n) - lag)]);
+        }
+        const double c = sum / denom;
+        const size_t idx = static_cast<size_t>(lag + maxLag);
+        corr[idx] = c;
+        const double absC = std::fabs(c);
+        const long bestLag = static_cast<long>(bestIdx) - maxLag;
+        if (absC > bestAbs + 1.0e-9 ||
+            (std::fabs(absC - bestAbs) <= 1.0e-9 && std::abs(lag) < std::abs(bestLag))) {
+          bestAbs = absC;
+          bestIdx = idx;
+        }
       }
     }
 

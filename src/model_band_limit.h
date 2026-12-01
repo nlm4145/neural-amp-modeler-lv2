@@ -38,24 +38,19 @@ class ModelBandLimit {
     float cutoffHz = kDefaultCutoffHz;
     int slope = kDefaultSlope;
     float rippleDb = kDefaultRippleDb;
-    // Legacy 6th-order Bessel option (~1.2% step overshoot).
+    // When true, uses a 6th-order Bessel (maximally flat group delay, ~1.2%
+    // step overshoot, +0.0 dB clipped-edge peak boost) for transient-safe
+    // automatic inter-stage ultrasonic band-limiting.
     bool bessel6 = false;
-    // When true, uses an 8th-order Transitional Butterworth-Bessel-Cauer
-    // inter-stage filter (alpha = 0.46 pole blend + stopband transmission zeros
-    // at 0.78x and 1.30x modelRate): flatter passband than Bessel6, >15 dB
-    // deeper rejection across the model's mirrored ultrasonic passband
-    // (30..72 kHz), and < 0.05 dB peak overshoot on clipped OD edges.
-    bool autoTransitional8 = false;
   };
 
   static Params autoInterStageParams(double modelRate) noexcept {
     const double rate = modelRate > 0.0 ? modelRate : 48000.0;
-    const double cutoff = std::min(21840.0, 0.455 * rate);
+    const double cutoff = std::min(14500.0, 0.34 * rate);
     return Params{
         clampCutoffHz(static_cast<float>(cutoff)),
-        3,  // 4 biquad sections = 8th-order Transitional Bessel-Cauer
+        2,  // 3 biquad sections = 6th-order Bessel
         kDefaultRippleDb,
-        false,
         true,
     };
   }
@@ -99,17 +94,14 @@ class ModelBandLimit {
       return;
     }
 
-    const int targetSections = target.autoTransitional8
-                                   ? ((domainRate < 140000.0) ? 3 : 4)
-                                   : (target.bessel6 ? 3 : (target.slope + 1));
+    const int targetSections = target.bessel6 ? 3 : (target.slope + 1);
     const bool rateChanged = domainRate != domainRate_ || modelRate != modelRate_;
-    const bool shapeChanged = target.bessel6 != designedBessel6_ ||
-                              target.autoTransitional8 != designedAuto8_;
+    const bool shapeChanged = target.bessel6 != designedBessel6_;
     if ((mix_ <= 0.0f && wanted) || rateChanged || (mix_ <= 0.0f && shapeChanged)) {
       smoothCutoffHz_ = target.cutoffHz;
       smoothRippleDb_ = target.rippleDb;
       design(domainRate, modelRate, smoothCutoffHz_, targetSections, smoothRippleDb_,
-             target.bessel6, target.autoTransitional8);
+             target.bessel6);
       if (mix_ <= 0.0f || rateChanged) {
         clearState();
       }
@@ -123,9 +115,7 @@ class ModelBandLimit {
       const size_t chunkEnd = std::min(count, offset + kCtrlChunk);
       const size_t chunkLen = chunkEnd - offset;
 
-      if (targetSections == activeSections_ &&
-          target.bessel6 == designedBessel6_ &&
-          target.autoTransitional8 == designedAuto8_) {
+      if (targetSections == activeSections_ && target.bessel6 == designedBessel6_) {
         if (smoothCutoffHz_ != target.cutoffHz || smoothRippleDb_ != target.rippleDb) {
           const double alpha = 1.0 - std::exp(-static_cast<double>(chunkLen) / smoothTau);
           const auto glide = [alpha](double& cur, double tgt) noexcept {
@@ -138,16 +128,14 @@ class ModelBandLimit {
 
         if (smoothCutoffHz_ != designedCutoffHz_ || smoothRippleDb_ != designedRippleDb_) {
           design(domainRate, modelRate, smoothCutoffHz_, activeSections_, smoothRippleDb_,
-                 designedBessel6_, designedAuto8_);
+                 designedBessel6_);
         }
       }
 
       // Ramp down smoothly before switching section count (slope), filter shape, or bypassing
       // so topology changes never inject a step discontinuity into high-gain stages.
       const float targetMix =
-          (!wanted || targetSections != activeSections_ ||
-           target.bessel6 != designedBessel6_ ||
-           target.autoTransitional8 != designedAuto8_)
+          (!wanted || targetSections != activeSections_ || target.bessel6 != designedBessel6_)
               ? 0.0f
               : 1.0f;
 
@@ -225,13 +213,11 @@ class ModelBandLimit {
       }
 
       if (mix_ <= 0.0f) {
-        if (targetSections != activeSections_ ||
-            target.bessel6 != designedBessel6_ ||
-            target.autoTransitional8 != designedAuto8_) {
+        if (targetSections != activeSections_ || target.bessel6 != designedBessel6_) {
           smoothCutoffHz_ = target.cutoffHz;
           smoothRippleDb_ = target.rippleDb;
           design(domainRate, modelRate, smoothCutoffHz_, targetSections, smoothRippleDb_,
-                 target.bessel6, target.autoTransitional8);
+                 target.bessel6);
           clearState();
         }
         if (!wanted) {
@@ -254,11 +240,8 @@ class ModelBandLimit {
                            const Params& rawParams) noexcept {
     const Params p = sanitizeParams(rawParams);
     ModelBandLimit filter;
-    const int secs = p.autoTransitional8
-                         ? ((domainRate < 140000.0) ? 3 : 4)
-                         : (p.bessel6 ? 3 : (p.slope + 1));
-    filter.design(domainRate, modelRate, p.cutoffHz, secs,
-                  p.rippleDb, p.bessel6, p.autoTransitional8);
+    filter.design(domainRate, modelRate, p.cutoffHz, p.bessel6 ? 3 : (p.slope + 1),
+                  p.rippleDb, p.bessel6);
     constexpr double kPi = 3.14159265358979323846;
     const double w = 2.0 * kPi * hz / domainRate;
     double db = 0.0;
@@ -267,9 +250,7 @@ class ModelBandLimit {
       const double c1 = std::cos(w), s1 = std::sin(w), c2 = std::cos(2.0 * w), s2 = std::sin(2.0 * w);
       const double numRe = s.b0 + s.b1 * c1 + s.b2 * c2, numIm = -(s.b1 * s1 + s.b2 * s2);
       const double denRe = 1.0 + s.a1 * c1 + s.a2 * c2, denIm = -(s.a1 * s1 + s.a2 * s2);
-      const double numSq = std::max(1.0e-36, numRe * numRe + numIm * numIm);
-      const double denSq = std::max(1.0e-36, denRe * denRe + denIm * denIm);
-      db += 10.0 * std::log10(numSq / denSq);
+      db += 10.0 * std::log10((numRe * numRe + numIm * numIm) / (denRe * denRe + denIm * denIm));
     }
     return db;
   }
@@ -297,75 +278,25 @@ class ModelBandLimit {
         clampSlope(static_cast<float>(p.slope)),
         clampRippleDb(p.rippleDb),
         p.bessel6,
-        p.autoTransitional8,
     };
   }
 
   void design(double domainRate, double modelRate, double cutoffHz,
-              int sections, double rippleDb, bool bessel6 = false,
-              bool autoTransitional8 = false) noexcept {
+              int sections, double rippleDb, bool bessel6 = false) noexcept {
     domainRate_ = domainRate;
     modelRate_ = modelRate;
     designedCutoffHz_ = cutoffHz;
     designedRippleDb_ = rippleDb;
     designedBessel6_ = bessel6;
-    designedAuto8_ = autoTransitional8;
+    activeSections_ = bessel6 ? 3 : std::clamp(sections, 1, kMaxSections);
     constexpr double kPi = 3.14159265358979323846;
-    const double effModelRate = modelRate > 0.0 ? modelRate : 48000.0;
-
-    if (autoTransitional8 && domainRate >= 140000.0) {
-      activeSections_ = 4;
-      // 8th-order Transitional Butterworth-Bessel (alpha = 0.46) normalized to
-      // -3 dB at w = 1, ordered lowest-Q first, paired with two Cauer stopband
-      // transmission zeros targeting the model's mirrored ultrasonic passband.
-      static constexpr double kTbb8Poles[4][2] = {
-          {1.3999467373, 0.2453588015},
-          {1.2515866776, 0.7207256307},
-          {0.9542430537, 1.1509267417},
-          {0.4959315854, 1.5105363732},
-      };
-      const double edge = std::min({cutoffHz, 0.455 * effModelRate, 0.165 * domainRate});
-      const double k = std::tan(kPi * edge / domainRate);
-      const double zeroHz[2] = {0.78 * effModelRate, 1.30 * effModelRate};
-      for (int idx = 0; idx < 4; ++idx) {
-        const double sigma = kTbb8Poles[idx][0];
-        const double omega = kTbb8Poles[idx][1];
-        const double w = k * k * (sigma * sigma + omega * omega);
-        const double a0 = 1.0 + 2.0 * k * sigma + w;
-        const double a1 = 2.0 * (w - 1.0) / a0;
-        const double a2 = (1.0 - 2.0 * k * sigma + w) / a0;
-        Section& s = sections_[static_cast<size_t>(idx)];
-        s.a1 = a1;
-        s.a2 = a2;
-        if (idx < 2 && zeroHz[idx] < 0.34 * domainRate) {
-          const double kz = std::tan(kPi * zeroHz[idx] / domainRate);
-          const double n0 = 1.0 + kz * kz;
-          const double n1 = 2.0 * (kz * kz - 1.0);
-          const double dcScale = (1.0 + a1 + a2) / (2.0 * n0 + n1);
-          s.b0 = n0 * dcScale;
-          s.b1 = n1 * dcScale;
-          s.b2 = n0 * dcScale;
-        } else {
-          s.b0 = w / a0;
-          s.b1 = 2.0 * w / a0;
-          s.b2 = w / a0;
-        }
-      }
-      return;
-    }
-
-    const bool useBessel6 = bessel6 || autoTransitional8;
-    activeSections_ = useBessel6 ? 3 : std::clamp(sections, 1, kMaxSections);
     const int order = 2 * activeSections_;
-    double edge = useBessel6 && autoTransitional8
-                      ? std::min(14500.0, 0.34 * effModelRate)
-                      : cutoffHz;
-    edge = std::min(edge, 0.45 * domainRate);
+    double edge = std::min(cutoffHz, 0.45 * domainRate);
     if (modelRate > 0.0) {
       edge = std::min(edge, 0.44 * modelRate);
     }
     const double k = std::tan(kPi * edge / domainRate);
-    if (useBessel6) {
+    if (bessel6) {
       // 6th-order Bessel-Thomson poles normalized to -3 dB at w = 1,
       // ordered lowest-Q first for minimal internal headroom excursion.
       static constexpr double kBessel6Poles[3][2] = {
@@ -418,7 +349,6 @@ class ModelBandLimit {
   double smoothRippleDb_ = kDefaultRippleDb;
   int activeSections_ = kDefaultSlope + 1;
   bool designedBessel6_ = false;
-  bool designedAuto8_ = false;
   float mix_ = 0.0f;
 };
 

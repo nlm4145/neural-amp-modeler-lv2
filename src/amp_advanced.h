@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 
+#include "amp_engine_mode.h"
 #include "power_tube_controls.h"
 
 namespace NAMRig {
@@ -65,7 +66,8 @@ class AmpAdvanced {
   void processPreAmp(float* samples, size_t count, double rate,
                      float brightAmount, float inputEqAmount,
                      float midPushAmount = 0.0f,
-                     float ampDriveDb = 0.0f) noexcept {
+                     float ampDriveDb = 0.0f,
+                     bool enhanced = EngineMode::hasUpgrade(EngineMode::kUpgradeAnalogStages)) noexcept {
     const float brightTarget = clamp01(brightAmount * 0.01f);
     const float inputEqTarget = clamp01(inputEqAmount * 0.01f);
     const float midPushTarget = std::isfinite(midPushAmount) ? clamp01(midPushAmount * 0.01f) : 0.0f;
@@ -80,10 +82,11 @@ class AmpAdvanced {
       appliedBrightDrive_ = 1.0e9f;
       return;
     }
-    if (rate != appliedPreRate_) {
+    if (rate != appliedPreRate_ || enhanced != appliedPreEnhanced_) {
       appliedBright_ = appliedMidPush_ = -1.0f;
       appliedBrightDrive_ = 1.0e9f;
       appliedPreRate_ = rate;
+      appliedPreEnhanced_ = enhanced;
     }
     const float safeDriveDb = std::isfinite(ampDriveDb)
         ? std::clamp(ampDriveDb, -24.0f, 24.0f) : 0.0f;
@@ -113,7 +116,7 @@ class AmpAdvanced {
           const double driveNorm = std::clamp(static_cast<double>(safeDriveDb) / 24.0, 0.0, 1.0);
           const double brightMaxDb = 7.5 - 5.0 * driveNorm;
           const double brightDb = brightMaxDb * static_cast<double>(smoothBright_);
-          setShelf(bright_, brightDb, 2600.0f, rate, true);
+          setShelf(bright_, brightDb, 2600.0f, rate, true, enhanced);
         } else {
           bright_.reset();
         }
@@ -166,7 +169,8 @@ class AmpAdvanced {
                       float presenceDb, float depthDb, float sagAmount,
                       float biasAmount, float feedbackAmount,
                       float masterAmount, int tubeProfile = PowerTube::kCaptured,
-                      float tubeCharacter = kPowerTubeCharacterDefault) noexcept {
+                      float tubeCharacter = kPowerTubeCharacterDefault,
+                      bool enhanced = EngineMode::hasUpgrade(EngineMode::kUpgradeAnalogStages)) noexcept {
     tubeProfile = PowerTube::clampProfile(tubeProfile);
     const float characterTarget = tubeProfile == PowerTube::kCaptured ? 0.0f
         : PowerTube::clampCharacter(tubeCharacter) * 0.01f;
@@ -175,11 +179,11 @@ class AmpAdvanced {
     if (characterTarget == 0.0f && smoothTubeCharacter_ == 0.0f)
       processPostAmpImpl<true>(samples, count, rate, presenceDb, depthDb, sagAmount,
                                biasAmount, feedbackAmount, masterAmount,
-                               tubeProfile, characterTarget);
+                               tubeProfile, characterTarget, enhanced);
     else
       processPostAmpImpl<false>(samples, count, rate, presenceDb, depthDb, sagAmount,
                                 biasAmount, feedbackAmount, masterAmount,
-                                tubeProfile, characterTarget);
+                                tubeProfile, characterTarget, enhanced);
   }
 
  private:
@@ -187,7 +191,7 @@ class AmpAdvanced {
   void processPostAmpImpl(float* samples, size_t count, double rate,
                          float presenceDb, float depthDb, float sagAmount,
                          float biasAmount, float feedbackAmount, float masterAmount,
-                         int tubeProfile, float characterTarget) noexcept {
+                         int tubeProfile, float characterTarget, bool enhanced) noexcept {
     const float presenceTarget = std::max(-12.0f, std::min(12.0f, presenceDb));
     const float depthTarget = std::max(-12.0f, std::min(12.0f, depthDb));
     const float sagTarget = clamp01(sagAmount * 0.01f);
@@ -264,15 +268,17 @@ class AmpAdvanced {
       const double beta = 0.15 + 0.75 * smoothFeedback_;
       const double loopGain = kOpenLoopGain * beta;
       if (smoothPresence_ != appliedPresence_ || smoothFeedback_ != appliedFeedback_ ||
-          smoothDepth_ != appliedDepth_ || rate != appliedPostRate_) {
+          smoothDepth_ != appliedDepth_ || rate != appliedPostRate_ ||
+          enhanced != appliedPostEnhanced_) {
         const double presDb = feedbackShelfDb(smoothPresence_, loopGain);
         const double depDb = feedbackShelfDb(smoothDepth_, loopGain);
-        setShelf(presence_, presDb, 3200.0f, rate, true);
-        setShelf(depth_, depDb, 110.0f, rate, false);
+        setShelf(presence_, presDb, 3200.0f, rate, true, enhanced);
+        setShelf(depth_, depDb, 110.0f, rate, false, enhanced);
         appliedPresence_ = smoothPresence_;
         appliedDepth_ = smoothDepth_;
         appliedFeedback_ = smoothFeedback_;
         appliedPostRate_ = rate;
+        appliedPostEnhanced_ = enhanced;
       }
       if (smoothMaster_ != cachedMaster) {
         masterDrive = std::pow(10.0, 0.65 * static_cast<double>(smoothMaster_));
@@ -321,16 +327,38 @@ class AmpAdvanced {
 
           // Symmetric Class AB crossover & overdrive grid-current blocking (zero DC).
           const double t0 = 0.65 * effKnee;
-          const double odExcess = std::max(0.0, std::fabs(uSolved) - t0);
+          const double rawEx = std::fabs(uSolved) - t0;
+          const double odExcess = enhanced
+              ? (rawEx <= 0.0 ? 0.0 : (rawEx * rawEx) / (rawEx + 0.06))
+              : std::max(0.0, rawEx);
           const double gridDrive = odExcess > 0.0 ? std::tanh(odExcess) : 0.0;
           gridBlockEnv_ += (gridDrive - gridBlockEnv_) *
                            (odExcess > gridBlockEnv_ ? gridBlockAttack : gridBlockRelease);
           const double coldCrossover = std::min(0.46,
               0.30 * coldBias * biasSensitivity + 0.14 * gridBlockEnv_ * nonlinearAmount);
+          const double yPreXover = nonlinearY;
           if (coldCrossover > 1.0e-6) {
-            const double z = nonlinearY / std::max(0.08, 0.14 * rawHeadroom);
-            nonlinearY *= 1.0 - coldCrossover / (1.0 + z * z);
+            const double w = std::max(0.08, 0.14 * rawHeadroom);
+            if (enhanced) {
+              const double dy = yPreXover - xoverPrevY_;
+              if (std::fabs(dy) > 1.0e-6) {
+                const double invW2 = 1.0 / (w * w);
+                const double fCur = 0.5 * yPreXover * yPreXover -
+                    0.5 * coldCrossover * w * w * std::log1p(yPreXover * yPreXover * invW2);
+                const double fPrev = 0.5 * xoverPrevY_ * xoverPrevY_ -
+                    0.5 * coldCrossover * w * w * std::log1p(xoverPrevY_ * xoverPrevY_ * invW2);
+                nonlinearY = (fCur - fPrev) / dy;
+              } else {
+                const double ym = 0.5 * (xoverPrevY_ + yPreXover);
+                const double z = ym / w;
+                nonlinearY = ym * (1.0 - coldCrossover / (1.0 + z * z));
+              }
+            } else {
+              const double z = nonlinearY / w;
+              nonlinearY *= 1.0 - coldCrossover / (1.0 + z * z);
+            }
           }
+          xoverPrevY_ = yPreXover;
           y = nonlinearY;
           satSlope = satC2Deriv(uSolved, effKnee);
 
@@ -351,6 +379,7 @@ class AmpAdvanced {
           reservoirEnvelope_ *= (1.0 - reservoirRelease);
           gridBlockEnv_ *= (1.0 - gridBlockRelease);
           xLow_ *= (1.0 - lowWeightCoeff);
+          xoverPrevY_ = 0.0;
         }
 
         // Track live NFB collapse & tube plate resistance for SpeakerDynamics damping.
@@ -412,6 +441,7 @@ class AmpAdvanced {
     dynamicDamping_ = 1.0;
     postDcIn_ = 0.0;
     postDcOut_ = 0.0;
+    xoverPrevY_ = 0.0;
   }
 
   static float clamp01(float x) noexcept { return std::max(0.0f, std::min(1.0f, x)); }
@@ -508,11 +538,18 @@ class AmpAdvanced {
   }
 
   static void setShelf(Filter& f, double gainDb, float frequency, double rate,
-                       bool high) noexcept {
+                       bool high, bool decramp = false) noexcept {
+    const double safeRate = std::max(8000.0, rate);
     const double A = std::pow(10.0, gainDb / 40.0);
-    const double w0 = 2.0 * kPi * frequency / rate;
+    const double clampedHz = std::min(static_cast<double>(frequency), 0.44 * safeRate);
+    const double w0 = 2.0 * kPi * clampedHz / safeRate;
     const double c = std::cos(w0), s = std::sin(w0);
-    const double alpha = s / (2.0 * kQ);
+    // De-cramp high-shelf slope near Nyquist at 44.1/48 kHz so base-rate
+    // Presence/Bright matches oversampled True domains across 4-14 kHz.
+    const double qEff = (high && decramp && safeRate < 120000.0)
+        ? kQ / std::sqrt(std::max(0.35, std::cos(0.38 * w0)))
+        : kQ;
+    const double alpha = s / (2.0 * qEff);
     const double sqA = 2.0 * std::sqrt(A) * alpha;
     double b0, b1, b2, a0, a1, a2;
     if (high) {
@@ -555,8 +592,11 @@ class AmpAdvanced {
   double dynamicDamping_ = 1.0;
   double postDcIn_ = 0.0;
   double postDcOut_ = 0.0;
+  double xoverPrevY_ = 0.0;
   double appliedPostRate_ = 0.0;
   double appliedPreRate_ = 0.0;
+  bool appliedPostEnhanced_ = false;
+  bool appliedPreEnhanced_ = false;
 };
 
 }  // namespace NAMRig

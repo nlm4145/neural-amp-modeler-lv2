@@ -59,6 +59,24 @@ int main() {
     for (size_t i = 0; i < l.size(); i += 16)
       split.process(sl.data() + i, sr.data() + i, 16, -3, -35);
     check(l == sl && r == sr);
+
+    // #6 True-Peak ISP check: fs/4 tone sampled at 45-degree phases has sample peaks
+    // at 0.80f (-1.94 dBFS) while true reconstructed inter-sample crest is 1.131f (+1.07 dBFS).
+    // With ceiling = -1.0 dBFS (0.891f), sample-peak (enhanced=false) misses the over completely
+    // (0 dB reduction), whereas True-Peak (enhanced=true) catches and attenuates it cleanly.
+    std::array<float, 256> ispL{}, ispR{};
+    constexpr double kPi = 3.14159265358979323846;
+    for (size_t i = 0; i < ispL.size(); ++i) {
+      const float s = static_cast<float>(1.13137085 * std::cos(0.5 * kPi * static_cast<double>(i) - 0.25 * kPi));
+      ispL[i] = s;
+      ispR[i] = 0.5f * s;
+    }
+    auto legL = ispL, legR = ispR;
+    NAMRig::MasterOutput legLim, tpLim;
+    legLim.initialize(rate);
+    tpLim.initialize(rate);
+    check(legLim.process(legL.data(), legR.data(), legL.size(), -1.0f, 0.0f, false) == 0.0f);
+    check(tpLim.process(ispL.data(), ispR.data(), ispL.size(), -1.0f, 0.0f, true) > 1.5f);
   }
-  std::puts("PASS master output: bit-exact neutral, return to neutral, linked ceilings, balance, block invariance at four rates");
+  std::puts("PASS master output: bit-exact neutral, return to neutral, true-peak ISP limiting, linked ceilings, balance, block invariance at four rates");
 }

@@ -290,7 +290,8 @@ void slicedPlacement(const LV2_Descriptor* d, int pedalMode, int ampMode, bool a
             amp->samples == (active ? host.block * factor(ampMode) : 0) &&
             cab->samples == host.block * factor(ampMode) && host.finite,
         label + ": four 512-frame slices preserve each model's domain and finite audio");
-  const auto latency = [](int mode) { return static_cast<int>(NAMRig::gradedCascadeLatencyFrames(factor(mode))); };
+  const auto latency = [](int mode) { return factor(mode) == 2 ? 23 : factor(mode) == 4 ? 35 :
+      factor(mode) == 8 ? 41 : factor(mode) == 16 ? 44 : 45; };
   check(host.controls[29] == latency(ampMode) + (active && pedalMode == ampMode ? 0 : latency(pedalMode)),
         label + ": latency confirms merged or unequal-factor domains, counted once per host block");
   const float post = host.readings[Post];
@@ -321,7 +322,8 @@ void placement(const LV2_Descriptor* d, int mode, bool pedal, bool parallel) {
             (!pedal || host.models[0]->samples == kBlock * factor(mode)) &&
             (!cabB || cabB->samples == kBlock * factor(mode)),
         label + ": actual model sample counts exercise requested domains");
-  const unsigned latency = mode == 0 ? 0u : NAMRig::gradedCascadeLatencyFrames(factor(mode));
+  const unsigned latency = mode == 0 ? 0 : factor(mode) == 2 ? 23 : factor(mode) == 4 ? 35 :
+      factor(mode) == 8 ? 41 : factor(mode) == 16 ? 44 : 45;
   check(host.controls[29] == static_cast<float>(latency * (parallel ? 2 : 1)),
         label + ": latency confirms merged group or independent parallel cab domain");
   const float pre = host.readings[Pre], post = host.readings[Post], output = db(host.outputPeak);

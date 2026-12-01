@@ -920,7 +920,7 @@ void verify(const LV2_Descriptor* d) {
     compensated.run(); consoleOff.run();
     compensation &= compensated.difference(consoleOff) < 1e-6;
   }
-  check(compensation && compensated.controls[29] == 140,
+  check(compensation && compensated.controls[29] == 82,
         "Console OFF ignores signed user alignment and polarity but retains True-cab converter latency compensation");
 
   // With no models or effects, audio/input is exactly the global transition
@@ -1184,14 +1184,14 @@ void verifyItem6EQAndDoubles(const LV2_Descriptor* d) {
               "load temp identity .nam");
     }
     for (int block = 0; block < 16; ++block) dualHost.run();
-    const bool true8Ok = dualHost.controls[29] == 140.0f;
-    dualHost.controls[21] = 4.0f; // Switch Amp & both parallel .nam Cabs to True 2x (factor 2 -> 59 + 59 = 118).
+    const bool true8Ok = dualHost.controls[29] == 82.0f;
+    dualHost.controls[21] = 4.0f; // Switch Amp & both parallel .nam Cabs to True 2x (factor 2 -> 23 + 23 = 46).
     for (int block = 0; block < 16; ++block) dualHost.run();
-    const bool true2Ok = dualHost.controls[29] == 118.0f && dualHost.finite;
+    const bool true2Ok = dualHost.controls[29] == 46.0f && dualHost.finite;
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
     check(true8Ok && true2Ok,
-          "6C: parallel dual .nam Cab A & Cab B follow amp_oversample latency symmetrically (140 <-> 118 frames @ 96k)");
+          "6C: parallel dual .nam Cab A & Cab B follow amp_oversample latency symmetrically (82 <-> 46 frames @ 96k)");
   }
 }
 

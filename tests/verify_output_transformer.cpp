@@ -190,12 +190,12 @@ void verifyAdjustments() {
     for (int profile = 0; profile < Tx::kProfileCount; ++profile) {
       auto audio = input;
       Tx tx;
-      tx.process(audio.data(), audio.size(), rate, profile, defaults);
+      tx.process(audio.data(), audio.size(), rate, profile, defaults, false);
       const auto reference = factoryReference(input, rate, profile);
       exactAudio &= std::memcmp(audio.data(), reference.data(), audio.size() * sizeof(float)) == 0;
     }
   }
-  check(exactAudio, "neutral audio is bit-exact against the original DSP at base/oversampled rates");
+  check(exactAudio, "legacy A/B mode audio is bit-exact against the original DSP at base/oversampled rates");
 
   auto factory = input;
   Tx base;
@@ -593,6 +593,48 @@ int main() {
   }
   check(dcFinite && dcBounded,
         "DC remains finite and bounded in a True 8x domain");
+
+  // #4 Upgrade: 2x midpoint flux core saturation suppresses folded 3rd-harmonic
+  // aliasing (3 * 15100 Hz = 45300 Hz -> 2700 Hz at 48 kHz) and analog-matched
+  // Butterworth LP2 preserves top-octave 19 kHz air on StudioLinear at 48 kHz.
+  {
+    constexpr double r48 = 48000.0;
+    constexpr size_t len = 48000;
+    std::vector<float> leg(len), enh(len);
+    for (size_t i = 0; i < len; ++i) {
+      leg[i] = enh[i] = static_cast<float>(0.95 * std::sin(2.0 * kPi * 15100.0 * i / r48));
+    }
+    NAMRig::TransformerAdjustments hotTrims = NAMRig::kTransformerControlDefaults;
+    hotTrims[2] = 4.0f;  // max drive
+    hotTrims[4] = 2.5f;  // higher flux corner
+    Tx txLeg, txEnh;
+    txLeg.process(leg.data(), len, r48, Tx::kModern, hotTrims, false);
+    txEnh.process(enh.data(), len, r48, Tx::kModern, hotTrims, true);
+    auto binMag = [&](const std::vector<float>& y, double hz) {
+      double re = 0.0, im = 0.0;
+      for (size_t i = len / 2; i < len; ++i) {
+        const double ph = 2.0 * kPi * hz * i / r48;
+        re += y[i] * std::cos(ph);
+        im -= y[i] * std::sin(ph);
+      }
+      return std::hypot(re, im);
+    };
+    const double alias2700Leg = binMag(leg, 2700.0);
+    const double alias2700Enh = binMag(enh, 2700.0);
+    check(alias2700Enh < alias2700Leg * 0.25,
+          "2x midpoint core flux saturation suppresses 15.1k->2.7k folded alias spur by >12 dB at 48 kHz");
+
+    // StudioLinear (23 kHz highCut): analog-matched LP2 at 48 kHz stays within 1.0 dB
+    // of True-8x (768 kHz) at 21.5 kHz, whereas legacy RBJ cramps by > 5 dB.
+    const double gLeg21k = gainDb(Tx::kStudioLinear, 21500.0, 0.05f, 48000.0);
+    NAMRig::EngineMode::setUpgradesMask(0u);
+    const double gLegacyMode21k = gainDb(Tx::kStudioLinear, 21500.0, 0.05f, 48000.0);
+    NAMRig::EngineMode::setUpgradesMask(NAMRig::EngineMode::kUpgradeAll);
+    const double gRef768_21k = gainDb(Tx::kStudioLinear, 21500.0, 0.05f, 768000.0);
+    check(std::fabs(gLeg21k - gRef768_21k) < 1.0 &&
+              std::fabs(gLegacyMode21k - gRef768_21k) > 5.0,
+          "Analog-matched StudioLinear at 48 kHz tracks True-8x 768 kHz within 1 dB at 21.5 kHz");
+  }
 
   std::printf(failures ? "\nFAILED (%d)\n" : "\nALL PASSED (0 failures)\n",
               failures);

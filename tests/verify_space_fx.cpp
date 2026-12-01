@@ -821,6 +821,56 @@ int main() {
     check(allFinite(left) && worstStep < 0.12f,
           "PlateReverb Size glide, and the switch to whole-sample taps when it settles, leave no jump in the tail");
   }
+  // Upgraded PlateReverb (#2): Room is true-stereo and decoupled from bypassed
+  // Plate settings, 120 Hz pre-wet HPF trims palm-mute mud, and legacy A/B mode works.
+  {
+    const double testRate = 48000.0;
+    const size_t count = static_cast<size_t>(testRate * 0.5);
+    auto runRoom = [&](float sizePct, float dampPct, float predelayMs, bool plateOn) {
+      std::vector<float> l = impulse(count), r(count, 0.0f);
+      NAMRig::PlateReverb rev;
+      rev.initialize(testRate);
+      rev.process(l.data(), r.data(), count, 100.0f, 0.0f, 50.0f,
+                  sizePct, dampPct, predelayMs, true, plateOn, true);
+      l[0] = 0.0f;
+      return std::make_pair(l, r);
+    };
+    const auto [roomA_L, roomA_R] = runRoom(10.0f, 0.0f, 10.0f, false);
+    const auto [roomB_L, roomB_R] = runRoom(95.0f, 100.0f, 10.0f, false);
+    check(roomA_L == roomB_L && roomA_R == roomB_R,
+          "Upgraded Room early reflections are 100% independent of bypassed Plate Size/Damping");
+    const double eLeft = energy(roomA_L, 0, count);
+    const double eRight = energy(roomA_R, 0, count);
+    check(eLeft > eRight * 2.5 && eRight > 1.0e-5,
+          "Upgraded Room preserves true-stereo L>R localization with natural opposite-wall cross-reflections");
+
+    // Pre-wet 120 Hz HPF + tank 55 Hz HPF attenuates 65 Hz palm-mute boom vs 1 kHz.
+    auto wetGainRatio = [&](double hz) {
+      const size_t n = static_cast<size_t>(testRate * 1.0);
+      auto dry = tone(n, testRate, hz);
+      auto l = dry, r = dry;
+      NAMRig::PlateReverb rev;
+      rev.initialize(testRate);
+      rev.process(l.data(), r.data(), n, 80.0f, 80.0f, 60.0f, 50.0f, 20.0f, 0.0f, true, true, true);
+      double wetSq = 0.0, drySq = 0.0;
+      for (size_t i = n / 2; i < n; ++i) {
+        const double w = l[i] - dry[i];
+        wetSq += w * w;
+        drySq += static_cast<double>(dry[i]) * dry[i];
+      }
+      return wetSq / std::max(1.0e-12, drySq);
+    };
+    check(wetGainRatio(65.0) < wetGainRatio(1000.0) * 0.45,
+          "Upgraded PlateReverb low-cut suppresses 65 Hz palm-mute mud relative to 1 kHz");
+
+    // Legacy A/B fallback remains finite and bit-exact when bypassed.
+    auto legL = impulse(4096), legR = impulse(4096);
+    NAMRig::PlateReverb leg;
+    leg.initialize(testRate);
+    leg.process(legL.data(), legR.data(), legL.size(), 60.0f, 60.0f, 70.0f, 50.0f, 40.0f, 10.0f, true, true, false);
+    check(allFinite(legL) && allFinite(legR) && energy(legL, 100, 4096) > 1.0e-5,
+          "PlateReverb legacy A/B mode remains operational");
+  }
 
   std::printf(failures ? "\nFAILED (%d)\n" : "\nALL PASSED (0 failures)\n",
               failures);

@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "amp_engine_mode.h"
 #include "dsp_accel.h"
 
 namespace NAMRig {
@@ -63,12 +64,15 @@ public:
 
   // Band-averaged cosine coherence of two ideal in-phase signals shifted by
   // alignmentMs across [45..210 Hz]. Equals +1.0 at alignmentMs == 0.
-  static float nominalLowBandDelayCoherence(float alignmentMs) noexcept;
+  static float nominalLowBandDelayCoherence(
+      float alignmentMs,
+      bool enhanced = EngineMode::hasUpgrade(EngineMode::kUpgradeCabMasterAndDither)) noexcept;
   // Signed low-band cross-correlation [-1..+1] between irA and irB at signed
   // alignmentMs (negative delays A, positive delays B). Falls back cleanly to
   // nominalLowBandDelayCoherence if either branch is non-WAV (nullptr) or silent.
-  static float lowBandCoherence(const WavIR* irA, const WavIR* irB,
-                                float alignmentMs) noexcept;
+  static float lowBandCoherence(
+      const WavIR* irA, const WavIR* irB, float alignmentMs,
+      bool enhanced = EngineMode::hasUpgrade(EngineMode::kUpgradeCabMasterAndDither)) noexcept;
 
   struct AlignmentResult {
     bool valid = false;
@@ -76,9 +80,11 @@ public:
     bool invertPolarity = false;
     float correlation = 0.0f;   // signed normalized peak correlation [-1, +1]
   };
-  static AlignmentResult findBestAlignment(const char* pathA, const char* pathB,
-                                           double sampleRate = 48000.0,
-                                           bool autoTrimSilence = false);
+  static AlignmentResult findBestAlignment(
+      const char* pathA, const char* pathB,
+      double sampleRate = 48000.0,
+      bool autoTrimSilence = false,
+      bool enhanced = EngineMode::hasRequestedUpgrade(EngineMode::kUpgradeCabMasterAndDither));
 
   ~WavIR();
   void reset() noexcept;

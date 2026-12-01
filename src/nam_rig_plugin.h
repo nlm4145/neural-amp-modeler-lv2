@@ -27,6 +27,7 @@
 #include "drop_pitch.h"
 #include "model_band_limit.h"
 #include "dynamics.h"
+#include "palm_pocket.h"
 #include "master_output.h"
 #include "amp_advanced.h"
 #include "output_transformer.h"
@@ -445,12 +446,13 @@ private:
   StereoDelay delayFx;
   PlateReverb reverbFx;
   NoiseGate noiseGate;
+  PalmPocketTightener palmPocket;
   DropPitch dropPitch;
   std::array<ModelBandLimit, kStageCount> modelBandLimit;
   bool modelBandLimitOn = false;
   ModelBandLimit::Params modelBandLimitParams{};
   StereoCompressor postCompressor;
-  CompressorCore preCompressor;
+  MonoCompressor preCompressor;
   AmpAdvanced ampAdvanced;
   Overdrive overdrive;  // Sculpt's TS-style drive, ahead of Amp Drive
   OutputTransformer outputTransformer;
@@ -473,6 +475,10 @@ private:
   float calibrationDbuRequested = EngineMode::kDefaultInputCalibrationDbu;
   float calibrationDbuApplied = EngineMode::kDefaultInputCalibrationDbu;
   bool calibrationLatched = false;
+  uint32_t upgradesRequested = EngineMode::kDefaultUpgradesMask;
+  uint32_t upgradesApplied = EngineMode::kDefaultUpgradesMask;
+  bool upgradesLatched = false;
+  void applyUpgradeTransitions(uint32_t diff, bool& shelfSnapNeeded) noexcept;
   // Largest block of the internal DSP, and the host block it was derived from.
   int32_t maxBufferSize = 512;
   int32_t hostMaxBufferSize = 512;
@@ -747,8 +753,8 @@ private:
   // Fixed holdback of a DOWN -> UP native-rate cascade in session frames: the
   // largest cumulative deficit of the converters at any block parity, measured
   // impulse-through. The output queue below turns that into an exact delay.
-  static uint32_t nativeLatencyFrames(int decimation) {
-    return gradedNativeLatencyFrames(decimation);
+  static constexpr uint32_t nativeLatencyFrames(int decimation) noexcept {
+    return decimation == 2 ? 47u : decimation == 4 ? 141u : decimation == 8 ? 329u : 0u;
   }
 
   // DOWN(decimation) -> body(domain, count, nativeRate) -> UP(decimation) on
@@ -873,13 +879,14 @@ private:
   // incoming rate, so the Element menu keeps affecting them (user decision).
   static constexpr double kTrueBaseRate = 96000.0;   // Element session rate
 
-  // Fixed pipeline delay of one graded True cascade, in base-rate frames,
+  // Fixed pipeline delay of one True cascade, in base-rate frames,
   // measured impulse-through (block-size independent):
-  //   2x = 59, 4x = 67, 8x = 70, 16x = 71, 32x = 71.
+  //   2x = 23, 4x = 35, 8x = 41, 16x = 44, 32x = 45.
   // Summed per active group and reported on the lv2:latency port so the
   // host's delay compensation keeps parallel paths phase-aligned.
-  static uint32_t cascadeLatencyFrames(int factor) {
-    return gradedCascadeLatencyFrames(factor);
+  static constexpr uint32_t cascadeLatencyFrames(int factor) noexcept {
+    return factor == 2 ? 23u : factor == 4 ? 35u : factor == 8 ? 41u
+         : factor == 16 ? 44u : factor == 32 ? 45u : 0u;
   }
 
   // 0 = not a TRUE mode (base-rate path). Otherwise the pipeline factor for

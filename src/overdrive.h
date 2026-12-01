@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstddef>
 
+#include "amp_engine_mode.h"
+
 namespace NAMRig {
 
 // Tube Screamer-style overdrive at the front of Pre-Amp Tonal Sculpt, ahead of
@@ -64,14 +66,9 @@ class Overdrive {
   bool active() const noexcept { return smoothOn_ > 0.0f; }
 
   bool isPureClean() const noexcept {
-    if (currentVoicing_ == static_cast<int>(Voicing::Clean) &&
-        targetVoicing_ == static_cast<int>(Voicing::Clean) &&
-        voicingFade_ >= 1.0f) {
-      return true;
-    }
-    // At Drive 0% (settled), clipMix == sqrt(smoothDrive_) == 0, so the diode
-    // clipper contributes zero signal and the pedal acts as a 100% linear boost.
-    return smoothDrive_ <= 1.0e-6f;
+    return currentVoicing_ == static_cast<int>(Voicing::Clean) &&
+           targetVoicing_ == static_cast<int>(Voicing::Clean) &&
+           voicingFade_ >= 1.0f;
   }
 
   // Dynamic self-biasing drift voltage across the feedback capacitor network (V).
@@ -90,7 +87,8 @@ class Overdrive {
 
   void process(float* samples, size_t count, double rate, float driveAmount,
                float toneAmount, float levelDb, float tightHz = kTightDefault,
-               float voicingMode = 0.0f, bool enabled = true) noexcept {
+               float voicingMode = 0.0f, bool enabled = true,
+               bool enhanced = EngineMode::hasUpgrade(EngineMode::kUpgradeAnalogStages)) noexcept {
     const float onTarget = enabled ? 1.0f : 0.0f;
     if (onTarget == 0.0f && smoothOn_ <= 0.0f) {
       reset();
@@ -129,7 +127,7 @@ class Overdrive {
     // Dynamic bias drift tracking: tau = 25 ms virtual-ground sag / feedback cap memory
     const double biasK = 1.0 - std::exp(-1.0 / (safeRate * 0.025));
     const double odDcR = std::exp(-2.0 * kPi * 7.0 / safeRate);
-    const bool antialias = safeRate >= kAntialiasMinRate;
+    const bool antialias = enhanced ? (safeRate >= 44100.0) : (safeRate >= kAntialiasMinRate);
     if (!antialias)
       for (ClipSlot& slot : clipSlots_) slot.valid = false;
     float cachedDrive = -1.0f, cachedTight = -1.0f, cachedTone = -1.0f, cachedLevel = -999.0f;
@@ -148,15 +146,17 @@ class Overdrive {
 
       if (smoothDrive_ != cachedDrive) {
         g = branchGain(smoothDrive_);
-        lpK = onePole(std::min(feedbackLowPassHz(smoothDrive_), 0.45 * safeRate), rate);
+        lpK = enhanced ? tptOnePole(feedbackLowPassHz(smoothDrive_), safeRate)
+                       : onePole(std::min(feedbackLowPassHz(smoothDrive_), 0.45 * safeRate), rate);
         cachedDrive = smoothDrive_;
       }
       if (smoothTight_ != cachedTight) {
-        hpK = onePole(smoothTight_, rate);
+        hpK = enhanced ? tptOnePole(smoothTight_, safeRate) : onePole(smoothTight_, rate);
         cachedTight = smoothTight_;
       }
       if (smoothTone_ != cachedTone) {
-        toneK = onePole(std::min(toneHz(smoothTone_), 0.45 * safeRate), rate);
+        toneK = enhanced ? tptOnePole(toneHz(smoothTone_), safeRate)
+                         : onePole(std::min(toneHz(smoothTone_), 0.45 * safeRate), rate);
         cachedTone = smoothTone_;
       }
       if (smoothLevel_ != cachedLevel) {
@@ -170,19 +170,30 @@ class Overdrive {
       for (size_t i = 0; i < n; ++i) {
         on += onStep;
         const double x = s[i];
-        bass_ += hpK * (x - bass_);
-        lp_ += lpK * ((x - bass_) - lp_);
-        const double bandPassed = lp_;
+        double bandPassed = 0.0;
+        if (enhanced) {
+          const double vHp = (x - bass_) * hpK;
+          const double low = vHp + bass_;
+          bass_ = low + vHp;
+          const double hpOut = x - low;
+          const double vLp = (hpOut - lp_) * lpK;
+          bandPassed = vLp + lp_;
+          lp_ = bandPassed + vLp;
+        } else {
+          bass_ += hpK * (x - bass_);
+          lp_ += lpK * ((x - bass_) - lp_);
+          bandPassed = lp_;
+        }
         // Clipper input is modulated by dynamic bias drift
         const double u = g * bandPassed - bias_;
         const bool currentClean = currentVoicing_ == static_cast<int>(Voicing::Clean);
-        double clipped = shape(currentClean ? g * bandPassed : u, currentVoicing_, 0, antialias);
+        double clipped = shape(currentClean ? g * bandPassed : u, currentVoicing_, 0, antialias, enhanced);
         double biasSignal = currentClean ? 0.0 : clipped;
         if (voicingFade_ >= 1.0f) {
           clipSlots_[1].valid = false;
         } else {
           const bool targetClean = targetVoicing_ == static_cast<int>(Voicing::Clean);
-          const double c1 = shape(targetClean ? g * bandPassed : u, targetVoicing_, 1, antialias);
+          const double c1 = shape(targetClean ? g * bandPassed : u, targetVoicing_, 1, antialias, enhanced);
           clipped = (1.0 - voicingFade_) * clipped + voicingFade_ * c1;
           biasSignal = (1.0 - voicingFade_) * biasSignal + voicingFade_ * (targetClean ? 0.0 : c1);
           voicingFade_ += fadeStep;
@@ -208,17 +219,37 @@ class Overdrive {
         const double cleanMid = 1.35 * bandPassed;
         const double dryWeight = 0.55 + 0.45 * clipMix;
         const double pedal = dryWeight * x + (1.0 - clipMix) * cleanMid + clipMix * clipped;
-        tone_ += toneK * (pedal - tone_);
-        s[i] = static_cast<float>(x + on * (tone_ * level - x));
+        double toneOut = 0.0;
+        if (enhanced) {
+          const double vTone = (pedal - tone_) * toneK;
+          toneOut = vTone + tone_;
+          tone_ = toneOut + vTone;
+        } else {
+          tone_ += toneK * (pedal - tone_);
+          toneOut = tone_;
+        }
+        s[i] = static_cast<float>(x + on * (toneOut * level - x));
       }
     }
     if (onTarget == 0.0f && smoothOn_ < 1.0e-4f) reset();
   }
 
   // Pre-clip high-pass filter response (dB) for the variable tight/cut control.
-  static double preClipHighPassResponseDb(double hz, double rate, float tightHz) noexcept {
+  static double preClipHighPassResponseDb(
+      double hz, double rate, float tightHz,
+      bool enhanced = EngineMode::hasUpgrade(EngineMode::kUpgradeAnalogStages)) noexcept {
     const float tight = std::isfinite(tightHz)
         ? std::clamp(tightHz, kTightMinHz, kTightMaxHz) : kTightDefault;
+    const double safeRate = std::max(1.0, rate);
+    if (enhanced) {
+      if (hz <= 0.0) return -120.0;
+      if (hz >= 0.5 * safeRate) return 0.0;
+      const double g = std::tan(kPi * std::min(static_cast<double>(tight), 0.45 * safeRate) / safeRate);
+      const double t = std::tan(kPi * hz / safeRate);
+      if (t <= 1.0e-12) return -120.0;
+      const double ratio = g / t;
+      return -10.0 * std::log10(1.0 + ratio * ratio);
+    }
     const double k = onePole(tight, rate);
     const double w = 2.0 * kPi * hz / rate;
     const double re = 1.0 - (1.0 - k) * std::cos(w);
@@ -232,12 +263,22 @@ class Overdrive {
   }
 
   // Linear part after the clipper (Tone + Level), as drawn on the Sculpt graph.
-  static double postClipResponseDb(double hz, double rate, float toneAmount,
-                                   float levelDb) noexcept {
+  static double postClipResponseDb(
+      double hz, double rate, float toneAmount, float levelDb,
+      bool enhanced = EngineMode::hasUpgrade(EngineMode::kUpgradeAnalogStages)) noexcept {
     const float tone = std::isfinite(toneAmount)
         ? std::clamp(toneAmount * 0.01f, 0.0f, 1.0f) : kToneDefault * 0.01f;
     const float level = std::isfinite(levelDb)
         ? std::clamp(levelDb, kLevelMinDb, kLevelMaxDb) : 0.0f;
+    const double safeRate = std::max(1.0, rate);
+    if (enhanced) {
+      if (hz <= 0.0) return level;
+      if (hz >= 0.5 * safeRate) return -120.0 + level;
+      const double g = std::tan(kPi * std::min(toneHz(tone), 0.45 * safeRate) / safeRate);
+      const double t = std::tan(kPi * hz / safeRate);
+      const double ratio = t / std::max(1.0e-12, g);
+      return -10.0 * std::log10(1.0 + ratio * ratio) + level;
+    }
     // |H| of y += k (x - y): k / |1 - (1 - k) e^-jw|.
     const double k = onePole(std::min(toneHz(tone), 0.45 * rate), rate);
     const double w = 2.0 * kPi * hz / rate;
@@ -405,31 +446,63 @@ class Overdrive {
   struct ClipSlot {
     double x = 0.0;
     double integral = 0.0;
+    double prevSeg = 0.0;
     int voicing = 0;
     bool valid = false;
   };
 
-  // The diode curve of one voicing. With antialias on, the output is the mean
-  // of the curve between the last input and this input (first-order
-  // antiderivative antialiasing), which removes most of the fold-back of the
-  // clipper harmonics.
-  double shape(double x, int voicing, int slotIndex, bool antialias) noexcept {
+  // The diode curve of one voicing. In enhanced mode, 2x midpoint-oversampled
+  // ADAA1 ([0.25, 0.5, 0.25] weighting over [xPrev, xMid, x]) removes diode
+  // harmonic foldback down to 44.1 kHz without single-step boxcar HF droop.
+  double shape(double x, int voicing, int slotIndex, bool antialias,
+               bool midpointAdaa = true) noexcept {
     ClipSlot& slot = clipSlots_[static_cast<size_t>(slotIndex)];
     if (!antialias || voicing == static_cast<int>(Voicing::Clean)) {
       slot.valid = false;
       return clip(x, voicing);
     }
     const double integral = clipIntegral(x, voicing);
-    double y;
-    if (!slot.valid || slot.voicing != voicing) {
-      y = clip(x, voicing);
-    } else {
-      const double dx = x - slot.x;
-      y = std::fabs(dx) > 1.0e-5 ? (integral - slot.integral) / dx
-                                 : clip(0.5 * (slot.x + x), voicing);
+    if (!midpointAdaa) {
+      double y;
+      if (!slot.valid || slot.voicing != voicing) {
+        y = clip(x, voicing);
+      } else {
+        const double dx = x - slot.x;
+        y = std::fabs(dx) > 1.0e-5 ? (integral - slot.integral) / dx
+                                   : clip(0.5 * (slot.x + x), voicing);
+      }
+      slot.x = x;
+      slot.integral = integral;
+      slot.prevSeg = y;
+      slot.voicing = voicing;
+      slot.valid = true;
+      return y;
     }
+
+    if (!slot.valid || slot.voicing != voicing) {
+      const double y0 = clip(x, voicing);
+      slot.x = x;
+      slot.integral = integral;
+      slot.prevSeg = y0;
+      slot.voicing = voicing;
+      slot.valid = true;
+      return y0;
+    }
+    const double xMid = 0.5 * (slot.x + x);
+    const double halfDx = xMid - slot.x;
+    double sMid = 0.0, sCur = 0.0;
+    if (std::fabs(halfDx) > 1.0e-6) {
+      const double iMid = clipIntegral(xMid, voicing);
+      sMid = (iMid - slot.integral) / halfDx;
+      sCur = (integral - iMid) / (x - xMid);
+    } else {
+      sMid = clip(0.5 * (slot.x + xMid), voicing);
+      sCur = clip(0.5 * (xMid + x), voicing);
+    }
+    const double y = 0.25 * slot.prevSeg + 0.5 * sMid + 0.25 * sCur;
     slot.x = x;
     slot.integral = integral;
+    slot.prevSeg = sCur;
     slot.voicing = voicing;
     slot.valid = true;
     return y;
@@ -439,6 +512,11 @@ class Overdrive {
 
   static double onePole(double hz, double rate) noexcept {
     return 1.0 - std::exp(-2.0 * kPi * hz / std::max(1.0, rate));
+  }
+  static double tptOnePole(double hz, double rate) noexcept {
+    const double safeRate = std::max(1.0, rate);
+    const double g = std::tan(kPi * std::min(hz, 0.45 * safeRate) / safeRate);
+    return g / (1.0 + g);
   }
   static void glide(float& value, float target, float coeff) noexcept {
     value += (target - value) * coeff;

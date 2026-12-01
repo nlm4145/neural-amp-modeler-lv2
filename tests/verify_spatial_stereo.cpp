@@ -351,6 +351,39 @@ void testWavIrCoherenceAndAlignment(const std::filesystem::path& tmpDir) {
               resInv.correlation < -0.98f &&
               rhoInPhase > 0.99f && rhoInv0 < -0.99f && rhoAlignedLate > 0.98f,
           label);
+
+    // #6 Guitar-body alignment immunity to out-of-phase >8 kHz dustcap fizz:
+    // Cab A and Cab B share in-phase 180 Hz + 900 Hz body (+1.25 ms offset on B),
+    // plus an inverted high-energy 9500 Hz fizz burst that tricks unweighted raw
+    // correlation into flipping polarity while body-weighted alignment stays in-phase.
+    {
+      const size_t n = static_cast<size_t>(std::llround(rate * 0.08));
+      std::vector<float> fizzA(n, 0.0f), fizzB(n, 0.0f);
+      for (size_t i = 0; i < n; ++i) {
+        const double tA = static_cast<double>(i) / rate - 0.015;
+        if (tA >= 0.0) {
+          const double bodyA = 0.35 * std::exp(-50.0 * tA) * std::sin(2.0 * kPi * 220.0 * tA) +
+                               0.35 * std::exp(-120.0 * tA) * std::sin(2.0 * kPi * 850.0 * tA);
+          const double capA = 1.60 * std::exp(-900.0 * tA) * std::sin(2.0 * kPi * 9500.0 * tA);
+          fizzA[i] = static_cast<float>(bodyA + capA);
+        }
+        const double tB = static_cast<double>(i) / rate - (0.015 + 0.00125);
+        if (tB >= 0.0) {
+          const double bodyB = 0.35 * std::exp(-50.0 * tB) * std::sin(2.0 * kPi * 220.0 * tB) +
+                               0.35 * std::exp(-120.0 * tB) * std::sin(2.0 * kPi * 850.0 * tB);
+          const double capB = -1.60 * std::exp(-900.0 * tB) * std::sin(2.0 * kPi * 9500.0 * tB);
+          fizzB[i] = static_cast<float>(bodyB + capB);
+        }
+      }
+      const auto pFA = tmpDir / ("fizz-a-" + std::to_string(uRate) + ".wav");
+      const auto pFB = tmpDir / ("fizz-b-" + std::to_string(uRate) + ".wav");
+      writeFloatWav(pFA, uRate, fizzA);
+      writeFloatWav(pFB, uRate, fizzB);
+      const auto bodyAligned = WavIR::findBestAlignment(pFA.c_str(), pFB.c_str(), rate, false, true);
+      check(bodyAligned.valid && !bodyAligned.invertPolarity &&
+                std::fabs(bodyAligned.delayMs - (-1.25f)) < 0.08f,
+            "Body-weighted findBestAlignment locks onto guitar-body phase (-1.25 ms) despite inverted 9.5 kHz fizz");
+    }
   }
 }
 

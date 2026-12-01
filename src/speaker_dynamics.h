@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <cstring>
 
+#include "amp_engine_mode.h"
+
 namespace NAMRig {
 
 // Optional speaker-load and excursion response between the amp and cabinet.
@@ -128,7 +130,7 @@ class SpeakerDynamics {
     thump_.reset();
     inductance_.reset();
     excursionLow_ = excursion_ = driveLow_ = 0.0;
-    excursionBand_ = thermalEnv_ = thumpFast_ = thumpSlow_ = 0.0;
+    excursionBand_ = thermalEnv_ = thumpFast_ = thumpSlow_ = decayPocket_ = 0.0;
     resetBreakupStates();
     smoothedDrive_ = smoothedCompression_ = smoothedThump_ = 0.0;
     smoothedResonance_ = smoothedDamping_ = 0.0;
@@ -227,6 +229,7 @@ class SpeakerDynamics {
     const double attack = 1.0 - std::exp(-1.0 / (sampleRate * p.attackSeconds));
     const double release = 1.0 - std::exp(-1.0 / (sampleRate * p.releaseSeconds));
     const double midTrimSlope = -0.18 * (p.resonanceDb + p.inductanceDb) / 20.0;
+    const bool enhanced = EngineMode::hasUpgrade(EngineMode::kUpgradeAnalogStages);
     double cachedLoadScale = -1.0;
     double midTrim = 1.0;
 
@@ -240,8 +243,9 @@ class SpeakerDynamics {
       // Filters run at each profile's maximum response; wet interpolation
       // gives smooth controls without recalculating coefficients per sample.
       const double loadScale = smoothedResonance_ * (1.0 - 0.6 * smoothedDamping_ * dynDampScale);
+      const double resPocket = 1.0 - 0.38 * decayPocket_;
       const double resonanceWet =
-          loadScale / (1.0 + 2.0 * p.compression * smoothedCompression_ * excursion_);
+          (loadScale * resPocket) / (1.0 + 2.0 * p.compression * smoothedCompression_ * excursion_);
       const double dry = samples[i];
       if (!std::isfinite(dry)) {
         clearAudioStates();
@@ -261,16 +265,27 @@ class SpeakerDynamics {
       x *= midTrim;
 
       // Low-band onset transient drives dynamic cabinet Thump (explosive
-      // palm-mute punch without bloating sustained notes).
+      // palm-mute punch without bloating sustained notes). When enhanced,
+      // electro-dynamic cone braking damps post-hit 60-140 Hz overhang while
+      // soft-bounding transient excursions near 0 dBFS.
       excursionLow_ += excursionCoeff * (x - excursionLow_);
       const double level = std::fabs(excursionLow_);
       thumpFast_ += (level - thumpFast_) * (level > thumpFast_ ? thumpFastAtt : thumpFastRel);
       thumpSlow_ += (level - thumpSlow_) * (level > thumpSlow_ ? thumpSlowAtt : thumpSlowRel);
       const double onsetRatio = std::clamp(
           (thumpFast_ - thumpSlow_) / std::max(0.02, thumpFast_ + 0.02), 0.0, 1.0);
-      const double dynThumpWet = smoothedThump_ * (0.30 + 1.15 * onsetRatio);
+      decayPocket_ = enhanced
+          ? std::clamp((thumpSlow_ - thumpFast_) / std::max(0.02, thumpSlow_ + 0.005), 0.0, 1.0)
+          : 0.0;
+      const double steadyThump = 0.30 * (1.0 - 0.80 * decayPocket_);
+      const double dynThumpWet = smoothedThump_ * (steadyThump + 1.15 * onsetRatio);
       const double thumped = thump_.process(x);
-      x += dynThumpWet * (thumped - x);
+      double thumpDelta = dynThumpWet * (thumped - x);
+      if (enhanced && std::fabs(x + thumpDelta) > std::fabs(x) && std::fabs(x) > 0.55) {
+        const double over = std::min(1.0, (std::fabs(x) - 0.55) / 0.40);
+        thumpDelta *= 1.0 - 0.55 * over;
+      }
+      x += thumpDelta;
 
       // Low-band-only mechanical excursion compression preserves 1.5-5 kHz
       // pick clarity during heavy 82 Hz palm mutes, paired with subtle slow
@@ -500,7 +515,7 @@ class SpeakerDynamics {
     thump_.reset();
     inductance_.reset();
     excursionLow_ = excursion_ = driveLow_ = 0.0;
-    excursionBand_ = thermalEnv_ = thumpFast_ = thumpSlow_ = 0.0;
+    excursionBand_ = thermalEnv_ = thumpFast_ = thumpSlow_ = decayPocket_ = 0.0;
     resetBreakupStates();
   }
 
@@ -519,7 +534,7 @@ class SpeakerDynamics {
   Biquad resonance_, thump_, inductance_;
   double excursionLow_ = 0.0, excursion_ = 0.0, driveLow_ = 0.0;
   double excursionBand_ = 0.0, thermalEnv_ = 0.0;
-  double thumpFast_ = 0.0, thumpSlow_ = 0.0;
+  double thumpFast_ = 0.0, thumpSlow_ = 0.0, decayPocket_ = 0.0;
   double lrState1_ = 0.0, lrState2_ = 0.0;
   double prevDriveLow_ = 0.0, prevLowResidual_ = 0.0;
   double coneIc1_ = 0.0, coneIc2_ = 0.0;

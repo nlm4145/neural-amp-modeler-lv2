@@ -760,6 +760,7 @@ class StandaloneHost {
     if (!plugin_->initialize(sampleRate_, dspFeatures)) {
       return fail(error, @"The rig DSP could not be initialized.");
     }
+    standaloneHeadroomGuard_.initialize(sampleRate_);
 
     resetSequence(controlBuffer_, sizeof(LV2_Atom_Sequence_Body), true);
     resetSequence(notifyBuffer_, kAtomBufferSize - sizeof(LV2_Atom), true);
@@ -1233,6 +1234,7 @@ class StandaloneHost {
     outputRecordedFrames_.store(0, std::memory_order_relaxed);
     outputWrittenFrames_ = 0;
     diWrittenFrames_ = 0;
+    outputDitherRng_ = 0x9E3779B97F4A7C15ULL;
     outputRecordSampleRate_ = sr;
     outputRecordFile_ = fp;
     diRecordFile_ = diFp;
@@ -1305,7 +1307,8 @@ class StandaloneHost {
 
  private:
   template <uint32_t kChannels>
-  void drainRingToWav24(SampleRecordRing<kChannels>& ring, std::FILE* fp, uint64_t& writtenFrames) {
+  void drainRingToWav24(SampleRecordRing<kChannels>& ring, std::FILE* fp,
+                        uint64_t& writtenFrames, bool applyTpdfDither = false) {
     if (!fp) return;
     constexpr uint32_t kChunkFrames = 4096;
     if (outputFloatScratch_.size() < kChunkFrames * kChannels) {
@@ -1314,13 +1317,30 @@ class StandaloneHost {
     if (outputPcmScratch_.size() < kChunkFrames * kChannels * 3) {
       outputPcmScratch_.resize(kChunkFrames * kChannels * 3);
     }
+    auto nextUniform01 = [this]() noexcept -> double {
+      outputDitherRng_ += 0x9E3779B97F4A7C15ULL;
+      uint64_t z = outputDitherRng_;
+      z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+      z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+      z = z ^ (z >> 31);
+      return static_cast<double>(z >> 11) * (1.0 / 9007199254740992.0);
+    };
     while (true) {
       const uint32_t n = ring.popChunk(outputFloatScratch_.data(), kChunkFrames);
       if (n == 0) break;
       const size_t totalSamples = static_cast<size_t>(n) * kChannels;
       for (size_t i = 0; i < totalSamples; ++i) {
-        const float clamped = std::clamp(outputFloatScratch_[i], -1.0f, 1.0f);
-        const int32_t v = static_cast<int32_t>(std::lrint(clamped * 8388607.0f));
+        const float raw = std::isfinite(outputFloatScratch_[i]) ? outputFloatScratch_[i] : 0.0f;
+        int32_t v = 0;
+        if (applyTpdfDither) {
+          const double tpdf = (nextUniform01() + nextUniform01()) - 1.0;
+          const double scaled = std::clamp(
+              static_cast<double>(raw) * 8388607.0 + tpdf, -8388607.0, 8388607.0);
+          v = static_cast<int32_t>(std::lrint(scaled));
+        } else {
+          const float clamped = std::clamp(raw, -1.0f, 1.0f);
+          v = static_cast<int32_t>(std::lrint(clamped * 8388607.0f));
+        }
         outputPcmScratch_[i * 3 + 0] = static_cast<uint8_t>(v & 0xFF);
         outputPcmScratch_[i * 3 + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
         outputPcmScratch_[i * 3 + 2] = static_cast<uint8_t>((v >> 16) & 0xFF);
@@ -1331,8 +1351,10 @@ class StandaloneHost {
   }
 
   void drainOutputRecordingToDisk() {
-    drainRingToWav24(outputRecordRing_, outputRecordFile_, outputWrittenFrames_);
-    drainRingToWav24(diRecordRing_, diRecordFile_, diWrittenFrames_);
+    const bool useDither =
+        NAMRig::EngineMode::hasUpgrade(NAMRig::EngineMode::kUpgradeCabMasterAndDither);
+    drainRingToWav24(outputRecordRing_, outputRecordFile_, outputWrittenFrames_, useDither);
+    drainRingToWav24(diRecordRing_, diRecordFile_, diWrittenFrames_, false);
   }
 
   static NSString* formatRecordingClock(double seconds) {
@@ -1508,6 +1530,7 @@ class StandaloneHost {
     stopAudioUnits();
     if (plugin_ && std::fabs(plugin_->hostSampleRate - sampleRate_) > 0.5) {
       plugin_->setSampleRateAndReload(sampleRate_);
+      standaloneHeadroomGuard_.initialize(sampleRate_);
     }
     if (diPlaySourceURL_ && std::fabs(diPlaySampleRate_ - sampleRate_) > 0.5) {
       const bool wasActive = isDIPlaybackActive();
@@ -2036,6 +2059,12 @@ class StandaloneHost {
     const uint64_t cabinetDeadline = mach_absolute_time() +
         static_cast<uint64_t>(frames * audioTicksPerFrame_);
     plugin_->process(frames, cabinetDeadline);
+    if (NAMRig::EngineMode::hasUpgrade(NAMRig::EngineMode::kUpgradeCabMasterAndDither) &&
+        masterOutputControls_[0] > -0.15f) {
+      standaloneHeadroomGuard_.process(output_.data(), outputR_.data(), frames, -0.15f, 0.0f, true);
+    } else {
+      standaloneHeadroomGuard_.process(output_.data(), outputR_.data(), frames, 0.0f, 0.0f, false);
+    }
     collectNotifications();
     rigRiffRecorderPushPair(input_.data(), output_.data(), outputR_.data(), frames, sampleRate_,
         static_cast<uint32_t>(std::max(0.0f, controls_[29 - 4])));
@@ -2634,6 +2663,8 @@ class StandaloneHost {
   std::array<float, kMaxFrames> captureMonoScratch_{};
 
   std::unique_ptr<NAMRig::Plugin> plugin_;
+  NAMRig::MasterOutput standaloneHeadroomGuard_;
+  uint64_t outputDitherRng_ = 0x9E3779B97F4A7C15ULL;
   const LV2UI_Descriptor* uiDescriptor_ = nullptr;
   LV2UI_Handle uiHandle_ = nullptr;
 
@@ -2837,9 +2868,13 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
   NSView* _pluginHostView;
   NSPopUpButton* _audioPopup;
   NSMenu* _mcPillMenu;
+  NSMenu* _appMenu;
   NSMenu* _appAudioSubmenu;
   NSMenu* _appPerfSubmenu;
   NSMenu* _appCalibrationSubmenu;
+  NSMenu* _appUpgradesSubmenu;
+  NSMenuItem* _appUpgradesToggleItem;
+  uint32_t _lastNonZeroUpgradesMask;
   StandaloneAnimatedAmpView* _dockAmpView;
   std::unique_ptr<StandaloneHost> _host;
 }
@@ -3142,6 +3177,11 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
     }
   }
 
+  // 7c. DSP SOUND UPGRADES (A/B)
+  [menu addItem:[NSMenuItem separatorItem]];
+  addHeader(@"DSP SOUND UPGRADES (A/B)");
+  [self appendDspUpgradeItemsToMenu:menu];
+
   // 8. PROFILER
   [menu addItem:[NSMenuItem separatorItem]];
   addHeader(@"DSP PERFORMANCE PROFILER");
@@ -3290,6 +3330,86 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
   }
 }
 
+- (void)appendDspUpgradeItemsToMenu:(NSMenu*)menu {
+  using namespace NAMRig::EngineMode;
+  const uint32_t curMask = requestedUpgradesMask();
+
+  NSMenuItem* allOnItem = [[NSMenuItem alloc] initWithTitle:@"Enable All DSP Upgrades (Recommended)"
+                                                     action:@selector(enableAllDspUpgradesAction:)
+                                              keyEquivalent:@""];
+  allOnItem.target = self;
+  allOnItem.state = (curMask == kUpgradeAll) ? NSControlStateValueOn : NSControlStateValueOff;
+  allOnItem.toolTip = @"Enable all four DSP sound-quality upgrades.";
+  [menu addItem:allOnItem];
+
+  NSMenuItem* allOffItem = [[NSMenuItem alloc] initWithTitle:@"Bypass All (Legacy Reference)"
+                                                      action:@selector(bypassAllDspUpgradesAction:)
+                                               keyEquivalent:@""];
+  allOffItem.target = self;
+  allOffItem.state = (curMask == 0u) ? NSControlStateValueOn : NSControlStateValueOff;
+  allOffItem.toolTip = @"Switch all four DSP upgrades back to the original legacy implementation for A/B comparison.";
+  [menu addItem:allOffItem];
+
+  [menu addItem:[NSMenuItem separatorItem]];
+
+  struct UpgradeEntry {
+    uint32_t flag;
+    NSString* title;
+    NSString* tooltip;
+  };
+  const UpgradeEntry kEntries[] = {
+    {kUpgradeSpaceReverbAndRoom,
+     @"1. Quad-LFO Reverb & True-Stereo Room",
+     @"Decorrelated dual-rate quadrature LFOs across all four tank allpasses (32-tap Kaiser reads), 120 Hz/55 Hz TPT low-cuts, and independent 10-tap/ch true-stereo Room."},
+    {kUpgradeCompressors,
+     @"2. Ripple-Free dB Compressors",
+     @"Two-stage crest-bridging detector cutting 55–110 Hz bass envelope ripple, dB-domain ballistics, and click-free 10 ms pre-amp compressor bypass."},
+    {kUpgradeAnalogStages,
+     @"3. Analog Stage ADAA, TPT & Pocket Tightener",
+     @"2x midpoint ADAA on Overdrive diodes & Transformer iron flux, ADAA Class-AB crossover, pre-warped TPT filters, and palm-mute decay / mute-stop pocket tightening."},
+    {kUpgradeCabMasterAndDither,
+     @"4. Body-Weighted Cab Align, True-Peak & Dither",
+     @"Zero-phase guitar-body (75 Hz–3.8 kHz) dual-cab alignment, -0.15 dBFS 4x causal Lagrange true-peak headroom guard, and 24-bit TPDF WAV dithering."},
+  };
+  for (const auto& entry : kEntries) {
+    NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:entry.title
+                                                  action:@selector(toggleSingleDspUpgradeAction:)
+                                           keyEquivalent:@""];
+    item.target = self;
+    item.tag = static_cast<NSInteger>(entry.flag);
+    item.toolTip = entry.tooltip;
+    item.state = ((curMask & entry.flag) != 0u)
+                     ? NSControlStateValueOn
+                     : NSControlStateValueOff;
+    [menu addItem:item];
+  }
+}
+
+- (void)populateUpgradesMenu:(NSMenu*)menu {
+  [menu removeAllItems];
+  menu.autoenablesItems = NO;
+  [self appendDspUpgradeItemsToMenu:menu];
+}
+
+- (void)updateUpgradesToggleMenuItem {
+  if (!_appUpgradesToggleItem) return;
+  const uint32_t curMask = NAMRig::EngineMode::requestedUpgradesMask();
+  const BOOL anyOn = (curMask != 0u);
+  _appUpgradesToggleItem.state = anyOn ? NSControlStateValueOn : NSControlStateValueOff;
+  if (curMask == NAMRig::EngineMode::kUpgradeAll) {
+    _appUpgradesToggleItem.title = @"A/B Toggle DSP Sound Upgrades (All On)";
+  } else if (curMask == 0u) {
+    _appUpgradesToggleItem.title = @"A/B Toggle DSP Sound Upgrades (Legacy)";
+  } else {
+    unsigned activeCount = 0;
+    for (unsigned bit = 0; bit < 4; ++bit) {
+      if ((curMask & (1u << bit)) != 0u) ++activeCount;
+    }
+    _appUpgradesToggleItem.title = [NSString stringWithFormat:
+        @"A/B Toggle DSP Sound Upgrades (%u/4 On)", activeCount];
+  }
+}
+
 - (void)refreshAudioMenusAndTitle {
   if (_audioPopup) {
     [self populateAudioMenu:_audioPopup.menu includeTitleItem:YES];
@@ -3313,13 +3433,19 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
   if (_appCalibrationSubmenu) {
     [self populateCalibrationMenu:_appCalibrationSubmenu];
   }
+  if (_appUpgradesSubmenu) {
+    [self populateUpgradesMenu:_appUpgradesSubmenu];
+  }
+  [self updateUpgradesToggleMenuItem];
   if (_host) {
     _host->updateMulticoreDisplay();
   }
 }
 
 - (void)menuNeedsUpdate:(NSMenu*)menu {
-  if (menu == _audioPopup.menu) {
+  if (menu == _appMenu) {
+    [self updateUpgradesToggleMenuItem];
+  } else if (menu == _audioPopup.menu) {
     [self populateAudioMenu:menu includeTitleItem:YES];
   } else if (menu == _appAudioSubmenu) {
     [self populateAudioMenu:menu includeTitleItem:NO];
@@ -3327,8 +3453,54 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
     [self populatePerformanceMenu:menu];
   } else if (menu == _appCalibrationSubmenu) {
     [self populateCalibrationMenu:menu];
+  } else if (menu == _appUpgradesSubmenu) {
+    [self populateUpgradesMenu:menu];
   } else if (menu == _mcPillMenu) {
     [self populateMulticoreMenu:menu];
+  }
+}
+
+- (void)applyRequestedUpgradesMask:(uint32_t)mask {
+  const uint32_t clamped = mask & NAMRig::EngineMode::kUpgradeAll;
+  if (clamped != 0u) {
+    _lastNonZeroUpgradesMask = clamped;
+    [[NSUserDefaults standardUserDefaults] setInteger:static_cast<NSInteger>(clamped)
+                                               forKey:@"AxeFXDspUpgradesLastActiveMaskV2"];
+  }
+  NAMRig::EngineMode::requestUpgradesMask(clamped);
+  [[NSUserDefaults standardUserDefaults] setInteger:static_cast<NSInteger>(clamped)
+                                             forKey:@"AxeFXDspUpgradesMaskV2"];
+  [self refreshAudioMenusAndTitle];
+}
+
+- (void)enableAllDspUpgradesAction:(id)sender {
+  (void)sender;
+  [self applyRequestedUpgradesMask:NAMRig::EngineMode::kUpgradeAll];
+}
+
+- (void)bypassAllDspUpgradesAction:(id)sender {
+  (void)sender;
+  [self applyRequestedUpgradesMask:0u];
+}
+
+- (void)toggleSingleDspUpgradeAction:(NSMenuItem*)sender {
+  const uint32_t flag = static_cast<uint32_t>(sender.tag) & NAMRig::EngineMode::kUpgradeAll;
+  if (flag == 0u) return;
+  const uint32_t cur = NAMRig::EngineMode::requestedUpgradesMask();
+  [self applyRequestedUpgradesMask:(cur ^ flag)];
+}
+
+- (void)toggleAllDspUpgradesABAction:(id)sender {
+  (void)sender;
+  const uint32_t cur = NAMRig::EngineMode::requestedUpgradesMask();
+  if (cur != 0u) {
+    _lastNonZeroUpgradesMask = cur;
+    [self applyRequestedUpgradesMask:0u];
+  } else {
+    const uint32_t restore = (_lastNonZeroUpgradesMask & NAMRig::EngineMode::kUpgradeAll) != 0u
+        ? (_lastNonZeroUpgradesMask & NAMRig::EngineMode::kUpgradeAll)
+        : NAMRig::EngineMode::kUpgradeAll;
+    [self applyRequestedUpgradesMask:restore];
   }
 }
 
@@ -3538,6 +3710,9 @@ extern void toggleAmpOversampleABInActiveRig();
   NSMenuItem* appItem = [[NSMenuItem alloc] init];
   [menu addItem:appItem];
   NSMenu* appMenu = [[NSMenu alloc] initWithTitle:@"Axe FX"];
+  appMenu.autoenablesItems = NO;
+  appMenu.delegate = self;
+  _appMenu = appMenu;
 
   NSMenuItem* audioMenuItem = [[NSMenuItem alloc] initWithTitle:@"Audio I/O & Device Setup"
                                                          action:NULL
@@ -3563,6 +3738,14 @@ extern void toggleAmpOversampleABInActiveRig();
   calMenuItem.submenu = _appCalibrationSubmenu;
   [appMenu addItem:calMenuItem];
 
+  NSMenuItem* upgradesMenuItem = [[NSMenuItem alloc] initWithTitle:@"DSP Sound Upgrades (A/B)"
+                                                            action:NULL
+                                                     keyEquivalent:@""];
+  _appUpgradesSubmenu = [[NSMenu alloc] initWithTitle:@"DSP Sound Upgrades (A/B)"];
+  _appUpgradesSubmenu.delegate = self;
+  upgradesMenuItem.submenu = _appUpgradesSubmenu;
+  [appMenu addItem:upgradesMenuItem];
+
   [appMenu addItem:[NSMenuItem separatorItem]];
 
   NSMenuItem* ampOsAbItem = [[NSMenuItem alloc] initWithTitle:@"A/B Toggle Amp Oversampling"
@@ -3571,6 +3754,14 @@ extern void toggleAmpOversampleABInActiveRig();
   ampOsAbItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
   ampOsAbItem.target = self;
   [appMenu addItem:ampOsAbItem];
+
+  _appUpgradesToggleItem = [[NSMenuItem alloc] initWithTitle:@"A/B Toggle DSP Sound Upgrades (All On)"
+                                                      action:@selector(toggleAllDspUpgradesABAction:)
+                                               keyEquivalent:@"e"];
+  _appUpgradesToggleItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+  _appUpgradesToggleItem.target = self;
+  _appUpgradesToggleItem.toolTip = @"Click-safely A/B toggle DSP Sound Upgrades vs Legacy Reference (⌥⌘E).";
+  [appMenu addItem:_appUpgradesToggleItem];
 
   NSMenuItem* mcToggleItem = [[NSMenuItem alloc] initWithTitle:@"Toggle Multicore Pool (Wide / Legacy)"
                                                         action:@selector(toggleMulticorePoolAction:)
@@ -3879,11 +4070,27 @@ extern void toggleAmpOversampleABInActiveRig();
   // Restore saved audio interface input headroom calibration (dBu) before
   // starting the host so initial audio callbacks use the calibrated headroom.
   {
-    NSNumber* savedCal = [[NSUserDefaults standardUserDefaults] objectForKey:@"AxeFXInputCalibrationDbu"];
+    NSUserDefaults* defs = [NSUserDefaults standardUserDefaults];
+    NSNumber* savedCal = [defs objectForKey:@"AxeFXInputCalibrationDbu"];
     const float initialCal = savedCal
         ? [savedCal floatValue]
         : NAMRig::EngineMode::kDefaultInputCalibrationDbu;
     NAMRig::EngineMode::setInputCalibrationDbu(initialCal);
+
+    NSNumber* savedLastMask = [defs objectForKey:@"AxeFXDspUpgradesLastActiveMaskV2"];
+    _lastNonZeroUpgradesMask = savedLastMask
+        ? (static_cast<uint32_t>([savedLastMask unsignedIntValue]) & NAMRig::EngineMode::kUpgradeAll)
+        : NAMRig::EngineMode::kDefaultUpgradesMask;
+    if (_lastNonZeroUpgradesMask == 0u) {
+      _lastNonZeroUpgradesMask = NAMRig::EngineMode::kDefaultUpgradesMask;
+    }
+
+    NSNumber* savedUpgrades = [defs objectForKey:@"AxeFXDspUpgradesMaskV2"];
+    const uint32_t initialMask = savedUpgrades
+        ? (static_cast<uint32_t>([savedUpgrades unsignedIntValue]) & NAMRig::EngineMode::kUpgradeAll)
+        : NAMRig::EngineMode::kDefaultUpgradesMask;
+    NAMRig::EngineMode::setUpgradesMask(initialMask);
+    [self updateUpgradesToggleMenuItem];
   }
 
   _host = std::make_unique<StandaloneHost>();

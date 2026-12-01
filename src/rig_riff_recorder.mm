@@ -1,5 +1,6 @@
 // Paired DI/output capture. Only fixed-buffer copies and atomics run in CoreAudio.
 #import "rig_riff_recorder.h"
+#include "amp_engine_mode.h"
 #import <AudioToolbox/AudioToolbox.h>
 #include <algorithm>
 #include <array>
@@ -39,8 +40,30 @@ NSData* wav(const float* samples, size_t frames, uint16_t channels, double rate)
   u32(static_cast<uint32_t>(rate)); u32(static_cast<uint32_t>(rate) * channels * 3);
   u16(channels * 3); u16(24); [data appendBytes:"data" length:4]; u32(bytes);
   std::vector<uint8_t> pcm(bytes + (bytes & 1));
+  const bool useDither =
+      NAMRig::EngineMode::hasUpgrade(NAMRig::EngineMode::kUpgradeCabMasterAndDither);
+  // Deterministic SplitMix64 PRNG for reproducible 24-bit TPDF dithering.
+  uint64_t rngState = 0x9E3779B97F4A7C15ULL ^
+                      (static_cast<uint64_t>(frames) << 16) ^
+                      static_cast<uint64_t>(channels);
+  auto nextUniform01 = [&]() noexcept -> double {
+    uint64_t z = (rngState += 0x9E3779B97F4A7C15ULL);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    z = z ^ (z >> 31);
+    return static_cast<double>(z >> 11) * (1.0 / 9007199254740992.0);
+  };
   for (size_t i = 0; i < frames * channels; ++i) {
-    int32_t v = static_cast<int32_t>(std::clamp(finite(samples[i]), -1.0f, 1.0f) * 8388607);
+    const float clamped = std::clamp(finite(samples[i]), -1.0f, 1.0f);
+    int32_t v = 0;
+    if (!useDither) {
+      v = static_cast<int32_t>(clamped * 8388607);
+    } else if (clamped != 0.0f) {
+      // 1-LSB triangular PDF dither eliminates truncation deadzone distortion on tails.
+      const double tpdf = (nextUniform01() - nextUniform01());
+      const double scaled = static_cast<double>(clamped) * 8388607.0 + tpdf;
+      v = static_cast<int32_t>(std::clamp<long>(std::lrint(scaled), -8388607L, 8388607L));
+    }
     pcm[i * 3] = v; pcm[i * 3 + 1] = v >> 8; pcm[i * 3 + 2] = v >> 16;
   }
   [data appendBytes:pcm.data() length:pcm.size()];

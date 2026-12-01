@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "amp_engine_mode.h"
+
 namespace NAMRig {
 
 // Zero-lookahead, hysteretic downward expander. Opening and tail tracking use
@@ -130,8 +132,12 @@ inline float compressorReductionDb(float levelDb, float thresholdDb,
 }
 
 // Detector and gain follower shared by the input and the post-FX compressor.
-// Uses a smooth 1 ms attack / 80 ms release envelope so fast pick transients
-// retain their punch and dynamics without sudden clamping or makeup inflation.
+// When EngineMode::kUpgradeCompressors is enabled:
+//   - Decoupled two-stage crest-bridging peak detector (0.6 ms catch / 65 ms
+//     crest release -> 10 ms ripple low-pass) converges to exact |x| on steady
+//     levels while cutting 55-110 Hz full-wave envelope ripple by >17 dB.
+//   - Gain ballistics smooth in the dB domain rather than linear amplitude so
+//     Attack/Release curves stay consistent across all gain-reduction depths.
 class CompressorCore {
  public:
   void prepare(double rate) noexcept {
@@ -140,32 +146,135 @@ class CompressorCore {
     rate_ = safeRate;
     envAttack_ = static_cast<float>(-std::expm1(-1.0 / (rate_ * 0.001)));
     envRelease_ = static_cast<float>(-std::expm1(-1.0 / (rate_ * 0.080)));
+    fastAttack_ = static_cast<float>(-std::expm1(-1.0 / (rate_ * 0.0006)));
+    crestRelease_ = static_cast<float>(-std::expm1(-1.0 / (rate_ * 0.065)));
+    rippleLp_ = static_cast<float>(-std::expm1(-1.0 / (rate_ * 0.010)));
     reset();
   }
 
   void reset() noexcept {
     envelope_ = 0.0f;
+    peakEnv_ = 0.0f;
+    smoothEnv_ = 0.0f;
     gain_ = 1.0f;
+    gainDb_ = 0.0f;
   }
 
   // Returns the smoothed linear gain for one sample from the detector level.
   float process(float level, float thresholdDb, float ratio, float makeupDb,
-                float attackCoeff, float releaseCoeff) noexcept {
-    envelope_ += (level - envelope_) * (level > envelope_ ? envAttack_ : envRelease_);
-    if (envelope_ < 1.0e-20f) envelope_ = 0.0f;
-    const float db = envelope_ > 1.0e-9f ? 20.0f * std::log10(envelope_) : -180.0f;
+                float attackCoeff, float releaseCoeff,
+                bool enhanced = EngineMode::hasUpgrade(EngineMode::kUpgradeCompressors)) noexcept {
+    if (!enhanced) {
+      envelope_ += (level - envelope_) * (level > envelope_ ? envAttack_ : envRelease_);
+      if (envelope_ < 1.0e-20f) envelope_ = 0.0f;
+      const float db = envelope_ > 1.0e-9f ? 20.0f * std::log10(envelope_) : -180.0f;
+      const float reduction = compressorReductionDb(db, thresholdDb, ratio);
+      const float targetGain = std::pow(10.0f, (makeupDb - reduction) * 0.05f);
+      gain_ += (targetGain - gain_) * (targetGain < gain_ ? attackCoeff : releaseCoeff);
+      return gain_;
+    }
+
+    peakEnv_ += (level - peakEnv_) * (level > peakEnv_ ? fastAttack_ : crestRelease_);
+    if (peakEnv_ < 1.0e-20f) peakEnv_ = 0.0f;
+    smoothEnv_ += (peakEnv_ - smoothEnv_) * rippleLp_;
+    if (smoothEnv_ < 1.0e-20f) smoothEnv_ = 0.0f;
+
+    const float db = smoothEnv_ > 1.0e-9f ? 20.0f * std::log10(smoothEnv_) : -180.0f;
     const float reduction = compressorReductionDb(db, thresholdDb, ratio);
-    const float targetGain = std::pow(10.0f, (makeupDb - reduction) * 0.05f);
-    gain_ += (targetGain - gain_) * (targetGain < gain_ ? attackCoeff : releaseCoeff);
-    return gain_;
+    const float targetDb = makeupDb - reduction;
+    gainDb_ += (targetDb - gainDb_) * (targetDb < gainDb_ ? attackCoeff : releaseCoeff);
+    if (std::fabs(targetDb - gainDb_) < 1.0e-6f) gainDb_ = targetDb;
+    return std::pow(10.0f, gainDb_ * 0.05f);
   }
 
  private:
   double rate_ = 0.0;
   float envAttack_ = 0.02f;
   float envRelease_ = 0.00026f;
+  float fastAttack_ = 0.034f;
+  float crestRelease_ = 0.00032f;
+  float rippleLp_ = 0.0021f;
   float envelope_ = 0.0f;
+  float peakEnv_ = 0.0f;
+  float smoothEnv_ = 0.0f;
   float gain_ = 1.0f;
+  float gainDb_ = 0.0f;
+};
+
+// Feed-forward, zero-lookahead mono input compressor with click-free 10 ms
+// Amount/bypass glide and bit-exact dry passthrough when settled OFF.
+class MonoCompressor {
+ public:
+  void initialize(double rate) noexcept {
+    rate_ = std::max(1.0, rate);
+    controlCoeff_ = coefficient(10.0f);
+    core_.prepare(rate_);
+    reset();
+  }
+
+  void reset() noexcept {
+    amount_ = wet_ = 0.0f;
+    core_.reset();
+    legacyCore_.reset();
+  }
+
+  void process(float* samples, uint32_t count, float amount,
+               float attackMs, float releaseMs, bool enabled,
+               bool enhanced = EngineMode::hasUpgrade(EngineMode::kUpgradeCompressors)) noexcept {
+    const float targetAmount = finiteClamp(amount, 0.0f, 100.0f, 0.0f) * 0.01f;
+    if (!enhanced) {
+      // Legacy reference: uninitialized 48k detector constants and abrupt bypass reset.
+      const float compAmount = enabled ? targetAmount : 0.0f;
+      if (compAmount <= 0.0001f) {
+        legacyCore_.reset();
+        amount_ = wet_ = 0.0f;
+        return;
+      }
+      const float thresholdDb = -12.0f - 24.0f * compAmount;
+      const float ratio = 1.0f + 5.0f * compAmount;
+      const float makeupDb = 6.0f * compAmount;
+      const float attack = coefficient(finiteClamp(attackMs, 0.1f, 100.0f, 8.0f));
+      const float release = coefficient(finiteClamp(releaseMs, 1.0f, 1000.0f, 120.0f));
+      for (uint32_t i = 0; i < count; ++i) {
+        samples[i] *= legacyCore_.process(std::fabs(samples[i]), thresholdDb, ratio,
+                                          makeupDb, attack, release, false);
+      }
+      return;
+    }
+
+    const float targetWet = enabled && targetAmount > 0.0f ? 1.0f : 0.0f;
+    const float attack = coefficient(finiteClamp(attackMs, 0.1f, 100.0f, 8.0f));
+    const float release = coefficient(finiteClamp(releaseMs, 1.0f, 1000.0f, 120.0f));
+    for (uint32_t i = 0; i < count; ++i) {
+      amount_ = glide(amount_, targetAmount);
+      wet_ = glide(wet_, targetWet);
+      if (wet_ == 0.0f) {
+        core_.reset();
+        continue;
+      }
+      const float gain = core_.process(
+          std::fabs(samples[i]), -12.0f - 24.0f * amount_, 1.0f + 5.0f * amount_,
+          6.0f * amount_, attack, release, true);
+      samples[i] *= 1.0f + wet_ * (gain - 1.0f);
+    }
+  }
+
+ private:
+  static float finiteClamp(float value, float lo, float hi, float fallback) noexcept {
+    return std::isfinite(value) ? std::clamp(value, lo, hi) : fallback;
+  }
+  float coefficient(float ms) const noexcept {
+    return static_cast<float>(-std::expm1(-1.0 / (rate_ * ms * 0.001)));
+  }
+  float glide(float current, float target) const noexcept {
+    return std::fabs(current - target) < 1.0e-5f ? target
+        : current + (target - current) * controlCoeff_;
+  }
+  double rate_ = 48000.0;
+  float controlCoeff_ = 0.002f;
+  float amount_ = 0.0f, wet_ = 0.0f;
+  CompressorCore core_;
+  CompressorCore legacyCore_;
 };
 
 // Feed-forward, zero-lookahead stereo compressor. Both channels receive the
@@ -186,7 +295,8 @@ class StereoCompressor {
   }
 
   void process(float* left, float* right, uint32_t count, float amount,
-               float attackMs, float releaseMs, bool enabled) {
+               float attackMs, float releaseMs, bool enabled,
+               bool enhanced = EngineMode::hasUpgrade(EngineMode::kUpgradeCompressors)) {
     const float targetAmount = finiteClamp(amount, 0.0f, 100.0f, 0.0f) * 0.01f;
     const float targetWet = enabled && targetAmount > 0.0f ? 1.0f : 0.0f;
     const float attack = coefficient(finiteClamp(attackMs, 1.0f, 100.0f, 8.0f));
@@ -201,7 +311,7 @@ class StereoCompressor {
       const float level = std::max(std::fabs(left[i]), std::fabs(right[i]));
       const float gain = core_.process(
           level, -12.0f - 24.0f * amount_, 1.0f + 5.0f * amount_,
-          6.0f * amount_, attack, release);
+          6.0f * amount_, attack, release, enhanced);
       const float linkedGain = 1.0f + wet_ * (gain - 1.0f);
       left[i] *= linkedGain;
       right[i] *= linkedGain;

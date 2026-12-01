@@ -145,7 +145,7 @@ int main(int argc, char** argv) {
       Host old(d, rate, mode, profile, false), connected(d, rate, mode, profile, true);
       for (int block = 0; block < 30; ++block)
         neutral &= old.run() && connected.run() && old.matches(connected);
-      domains &= connected.controls[29] == (mode == 6 ? 70 : 0);
+      domains &= connected.controls[29] == (mode == 6 ? 41 : 0);
     }
     Host captured(d, rate, mode, 0, false), editedOff(d, rate, mode, 0, true);
     for (size_t i = 0; i < NAMRig::kTransformerControlCount; ++i)

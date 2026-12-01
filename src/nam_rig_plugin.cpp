@@ -212,9 +212,11 @@ bool Plugin::initialize(double rate, const LV2_Feature* const* features) noexcep
   cabAlign.initialize(rate, 20.0);
   delayFx.initialize(rate);
   reverbFx.initialize(rate);
+  palmPocket.prepare(rate);
   dropPitch.prepare(rate);
   centerStereoizer.prepare(rate);
   postCompressor.initialize(rate);
+  preCompressor.initialize(rate);
   masterOutput.initialize(rate);
 
   if (options)
@@ -227,6 +229,8 @@ bool Plugin::initialize(double rate, const LV2_Feature* const* features) noexcep
   EngineMode::commitRequested();
   calibrationDbuRequested = calibrationDbuApplied = EngineMode::inputCalibrationDbu();
   calibrationLatched = true;
+  upgradesRequested = upgradesApplied = EngineMode::upgradesMask();
+  upgradesLatched = true;
   setMaxBufferSize(static_cast<int>(hostMaxBufferSize));
   return true;
 }
@@ -252,9 +256,11 @@ void Plugin::setSampleRateAndReload(double rate) noexcept {
   cabAlign.initialize(rate, 20.0);
   delayFx.initialize(rate);
   reverbFx.initialize(rate);
+  palmPocket.prepare(rate);
   dropPitch.prepare(rate);
   centerStereoizer.prepare(rate);
   postCompressor.initialize(rate);
+  preCompressor.initialize(rate);
   masterOutput.initialize(rate);
   appliedBass = -999.0f;
   appliedMid = -999.0f;
@@ -316,8 +322,6 @@ void Plugin::setMaxBufferSize(int size) noexcept {
   const size_t maxDomainSamples = static_cast<size_t>(kMaxOsFactor) * safeSize;
   for (size_t st = 0; st < kStageCount; ++st) {
     for (size_t lvl = 0; lvl < kMaxOsLevels; ++lvl) {
-      osUp[st][lvl].setCascadeLevel(lvl);
-      osDown[st][lvl].setCascadeLevel(lvl);
       osUp[st][lvl].setMaxBlockSize((size_t{1} << lvl) * safeSize + 16);
       osDown[st][lvl].setMaxBlockSize((size_t{2} << lvl) * safeSize + 16);
       osUp[st][lvl].reset();
@@ -332,8 +336,6 @@ void Plugin::setMaxBufferSize(int size) noexcept {
   }
   for (size_t bank = 0; bank < kAnalogBanks; ++bank) {
     for (size_t lvl = 0; lvl < kMaxOsLevels; ++lvl) {
-      analogUp[bank][lvl].setCascadeLevel(lvl);
-      analogDown[bank][lvl].setCascadeLevel(lvl);
       analogUp[bank][lvl].setMaxBlockSize((size_t{1} << lvl) * safeSize + 16);
       analogDown[bank][lvl].setMaxBlockSize((size_t{2} << lvl) * safeSize + 16);
       analogUp[bank][lvl].reset();
@@ -343,7 +345,6 @@ void Plugin::setMaxBufferSize(int size) noexcept {
       scratch.assign(maxDomainSamples + 64, 0.0f);
   }
   for (size_t lvl = 0; lvl < kMaxOsLevels; ++lvl) {
-    splitSpeakerDown[lvl].setCascadeLevel(lvl);
     splitSpeakerDown[lvl].setMaxBlockSize((size_t{2} << lvl) * safeSize + 16);
     splitSpeakerDown[lvl].reset();
   }
@@ -357,6 +358,23 @@ void Plugin::setMaxBufferSize(int size) noexcept {
   cabBL.assign(post, 0.0f);
   cabBR.assign(post, 0.0f);
   cabBChain.assign(post, 0.0f);
+}
+
+void Plugin::applyUpgradeTransitions(uint32_t diff, bool& shelfSnapNeeded) noexcept {
+  if ((diff & EngineMode::kUpgradeSpaceReverbAndRoom) != 0u) {
+    reverbFx.reset();
+  }
+  if ((diff & EngineMode::kUpgradeCompressors) != 0u) {
+    preCompressor.reset();
+    postCompressor.reset();
+  }
+  if ((diff & EngineMode::kUpgradeAnalogStages) != 0u) {
+    palmPocket.reset();
+  }
+  if ((diff & EngineMode::kUpgradeCabMasterAndDither) != 0u) {
+    shelfSnapNeeded = true;
+    masterOutput.initialize(hostRateAdapted ? hostSampleRate : sampleRate);
+  }
 }
 
 LV2_Worker_Status Plugin::work(LV2_Handle instance,
@@ -718,7 +736,8 @@ void Plugin::process(uint32_t sampleCount, uint64_t deadlineTicks) noexcept {
     adapterQueued = adapterQueued - fromQueue + surplus;
     const float reduction = masterOutput.process(
         hostOut[0] + done, hostOut[1] + done, n,
-        portValue(ports.output_ceiling, 0.0f), portValue(ports.output_balance, 0.0f));
+        portValue(ports.output_ceiling, 0.0f), portValue(ports.output_balance, 0.0f),
+        (upgradesApplied & EngineMode::kUpgradeCabMasterAndDither) != 0u);
     if (ports.output_reduction) *ports.output_reduction = reduction;
     done += n;
   } while (done < sampleCount);
@@ -1123,6 +1142,16 @@ void Plugin::processCore(uint32_t sampleCount, uint64_t deadlineTicks) noexcept 
   }
   smoothedInputLevel = gain;
 
+  // Palm-mute decay & dead-string stop-thump pocket tightener (active when
+  // Analog Stages upgrade + Input Gate + Amp model are active; bit-exact 0 dB
+  // on 0..28 ms chug attacks and sustained chords).
+  const bool pocketActive =
+      (upgradesApplied & EngineMode::kUpgradeAnalogStages) != 0u &&
+      *ports.gate_threshold > -79.99f &&
+      (*ports.amp_enabled >= 0.5f) &&
+      models[stageIndex(Stage::Amp)] != nullptr;
+  palmPocket.process(ports.audio_out, sampleCount, sampleRate, pocketActive);
+
   // Pre-amp polyphonic Drop Pitch / Virtual Capo: shifts the gated, trimmed
   // DI before compression, overdrive, pedal, and amp saturation.
   modelBandLimitOn = portValue(ports.model_band_limit, kModelBandLimitDefault) >= 0.5f;
@@ -1145,26 +1174,11 @@ void Plugin::processCore(uint32_t sampleCount, uint64_t deadlineTicks) noexcept 
   // soft knee to retain pick definition without pumping.
   // Port 184 (compressor_enabled) bypasses the compressor when toggled off.
   const bool compEnabled = !ports.compressor_enabled || *ports.compressor_enabled >= 0.5f;
-  const float compAmount = compEnabled
-      ? std::max(0.0f, std::min(1.0f, *ports.compressor * 0.01f))
-      : 0.0f;
-  if (compAmount <= 0.0001f) {
-    preCompressor.reset();
-  } else {
-    const float thresholdDb = -12.0f - 24.0f * compAmount;
-    const float ratio = 1.0f + 5.0f * compAmount;
-    const float makeupDb = 6.0f * compAmount;
-    const float attackMs = std::max(0.1f, portValue(ports.compressor_attack, kCompressorAttackDefault));
-    const float releaseMs = std::max(1.0f, portValue(ports.compressor_release, kCompressorReleaseDefault));
-    compressorTimingCache.configure(sampleRate, attackMs, releaseMs, blockRounding);
-    const float gainAttack = compressorTimingCache.gainAttack;
-    const float gainRelease = compressorTimingCache.gainRelease;
-    for (uint32_t i = 0; i < sampleCount; ++i) {
-      ports.audio_out[i] *= preCompressor.process(
-          std::fabs(ports.audio_out[i]), thresholdDb, ratio, makeupDb,
-          gainAttack, gainRelease);
-    }
-  }
+  const float compEnhanced = (upgradesApplied & EngineMode::kUpgradeCompressors) != 0u;
+  const float attackMs = std::max(0.1f, portValue(ports.compressor_attack, kCompressorAttackDefault));
+  const float releaseMs = std::max(1.0f, portValue(ports.compressor_release, kCompressorReleaseDefault));
+  preCompressor.process(ports.audio_out, sampleCount, *ports.compressor,
+                        attackMs, releaseMs, compEnabled, compEnhanced != 0.0f);
 
   // Auto-cab bypass DISABLED (user decision, 2026-08-29): the user manages
   // cab on/off themselves with the ON button, so the cab now always follows
@@ -1342,7 +1356,7 @@ void Plugin::processCore(uint32_t sampleCount, uint64_t deadlineTicks) noexcept 
     reloadWavIrsForTrim();
   }
 
-  // ---- Interface input dBu calibration latching ----
+  // ---- Interface input dBu calibration & DSP sound-upgrade A/B latching ----
   const float reqCalibrationDbu = EngineMode::requestedInputCalibrationDbu();
   if (!calibrationLatched) {
     EngineMode::commitRequested();
@@ -1356,6 +1370,28 @@ void Plugin::processCore(uint32_t sampleCount, uint64_t deadlineTicks) noexcept 
     } else {
       // Immediate setInputCalibrationDbu() (e.g. unit test harness): update tracked state directly.
       calibrationDbuApplied = reqCalibrationDbu;
+    }
+  }
+
+  const uint32_t reqUpgrades = EngineMode::requestedUpgradesMask();
+  if (!upgradesLatched) {
+    EngineMode::commitRequested();
+    upgradesRequested = upgradesApplied = EngineMode::upgradesMask();
+    upgradesLatched = true;
+  } else if (reqUpgrades != upgradesRequested) {
+    upgradesRequested = reqUpgrades;
+    if (reqUpgrades != EngineMode::upgradesMask()) {
+      const uint32_t pendingDiff = reqUpgrades ^ upgradesApplied;
+      if ((pendingDiff & (EngineMode::kUpgradeSpaceReverbAndRoom |
+                          EngineMode::kUpgradeCompressors)) != 0u) {
+        rackTransitionActive = true;
+      }
+      startTransitionFadeOut();
+    } else {
+      const uint32_t diff = upgradesApplied ^ reqUpgrades;
+      upgradesApplied = reqUpgrades;
+      bool dummyShelfSnap = false;
+      applyUpgradeTransitions(diff, dummyShelfSnap);
     }
   }
 
@@ -1429,12 +1465,13 @@ void Plugin::processCore(uint32_t sampleCount, uint64_t deadlineTicks) noexcept 
                         bool hasDownstreamAmp = false) {
     if (stage == 1 && (parts & kPartPre)) {
       // The overdrive is a pedal in front of the amp, so it precedes Amp Drive.
+      const bool analogEnhanced = (upgradesApplied & EngineMode::kUpgradeAnalogStages) != 0u;
       const bool odOn = portValue(ports.od_enabled, 0.0f) >= 0.5f;
       overdrive.process(samples, count, domainRate, portValue(ports.od_drive, 0.0f),
                         portValue(ports.od_tone, Overdrive::kToneDefault),
                         portValue(ports.od_level, 0.0f),
                         portValue(ports.od_tight, Overdrive::kTightDefault),
-                        portValue(ports.od_voicing, 0.0f), odOn);
+                        portValue(ports.od_voicing, 0.0f), odOn, analogEnhanced);
       const bool odNonlinear = odOn && !overdrive.isPureClean();
       if (odNonlinear && domainNonlinear) *domainNonlinear = true;
       const float target = ampGainCache.get(*ports.amp_drive, blockRounding);
@@ -1447,7 +1484,7 @@ void Plugin::processCore(uint32_t sampleCount, uint64_t deadlineTicks) noexcept 
         ampAdvanced.processPreAmp(samples, count, domainRate,
                                   *ports.bright, *ports.input_eq,
                                   portValue(ports.mid_push, 0.0f),
-                                  *ports.amp_drive);
+                                  *ports.amp_drive, analogEnhanced);
         float* channels[1] = {samples};
         sculptPins.process(channels, 1, count, domainRate, sculptPinBands);
       }
@@ -1463,6 +1500,7 @@ void Plugin::processCore(uint32_t sampleCount, uint64_t deadlineTicks) noexcept 
       if (domainNonlinear) *domainNonlinear = true;
     }
     if (stage == stageIndex(Stage::Amp) && (parts & kPartPost)) {
+      const bool analogEnhanced = (upgradesApplied & EngineMode::kUpgradeAnalogStages) != 0u;
       const bool powerOn = rackOn(Rack::Power);
       const int tubeProfile = rackOn(Rack::PowerTube) ? tubeApplied : PowerTube::kCaptured;
       const bool activeTube = tubeProfile != PowerTube::kCaptured &&
@@ -1475,7 +1513,7 @@ void Plugin::processCore(uint32_t sampleCount, uint64_t deadlineTicks) noexcept 
                                   powerOn ? *ports.bias : 0.0f,
                                   powerOn ? *ports.negative_feedback : 0.0f,
                                   powerOn ? *ports.master : 0.0f,
-                                  tubeProfile, tubeCharacter);
+                                  tubeProfile, tubeCharacter, analogEnhanced);
       if (rackOn(Rack::Transformer)) {
         outputTransformer.process(samples, count, domainRate, transformerApplied,
                                 transformerAdjustments);
@@ -2123,9 +2161,10 @@ void Plugin::processPostChain(float* mono, uint32_t count, bool cabInChain,
     const WavIR* irAR = irsRight[2] ? irsRight[2] : irs[2];
     const WavIR* irBL = irs[3];
     const WavIR* irBR = irsRight[3] ? irsRight[3] : irs[3];
-    const float rawRhoL = WavIR::lowBandCoherence(irAL, irBL, activeAlignMs);
+    const bool cabEnh = (upgradesApplied & EngineMode::kUpgradeCabMasterAndDither) != 0u;
+    const float rawRhoL = WavIR::lowBandCoherence(irAL, irBL, activeAlignMs, cabEnh);
     const float rawRhoR = (irAR == irAL && irBR == irBL)
-        ? rawRhoL : WavIR::lowBandCoherence(irAR, irBR, activeAlignMs);
+        ? rawRhoL : WavIR::lowBandCoherence(irAR, irBR, activeAlignMs, cabEnh);
     const float rhoPosL = std::max(0.0f, effPolarity * rawRhoL);
     const float rhoPosR = std::max(0.0f, effPolarity * rawRhoR);
 
@@ -2624,7 +2663,8 @@ void Plugin::processPostChain(float* mono, uint32_t count, bool cabInChain,
       postCompressor.process(L, R, n, portValue(ports.post_compressor, 0.0f),
                              portValue(ports.post_compressor_attack, 8.0f),
                              portValue(ports.post_compressor_release, 120.0f),
-                             portValue(ports.post_compressor_enabled, 1.0f) >= 0.5f);
+                             portValue(ports.post_compressor_enabled, 1.0f) >= 0.5f,
+                             (upgradesApplied & EngineMode::kUpgradeCompressors) != 0u);
       if (rackOn(Rack::Delay))
         delayFx.process(L, R, n, portValue(ports.delay_time, 400.0f),
                         portValue(ports.delay_feedback, 35.0f),
@@ -2701,7 +2741,8 @@ void Plugin::processPostChain(float* mono, uint32_t count, bool cabInChain,
   // A rate-adapted session applies them after the output converter instead.
   if (!hostRateAdapted) {
     const float reduction = masterOutput.process(ports.audio_out, ports.audio_out_r, count,
-        portValue(ports.output_ceiling, 0.0f), portValue(ports.output_balance, 0.0f));
+        portValue(ports.output_ceiling, 0.0f), portValue(ports.output_balance, 0.0f),
+        (upgradesApplied & EngineMode::kUpgradeCabMasterAndDither) != 0u);
     if (ports.output_reduction) *ports.output_reduction = reduction;
   }
 
@@ -2846,6 +2887,13 @@ void Plugin::processPostChain(float* mono, uint32_t count, bool cabInChain,
         std::fabs(EngineMode::inputCalibrationDbu() - calibrationDbuRequested) > 1.0e-4f) {
       EngineMode::commitRequested();
       calibrationDbuApplied = EngineMode::inputCalibrationDbu();
+    }
+    if (upgradesApplied != upgradesRequested ||
+        EngineMode::upgradesMask() != upgradesRequested) {
+      const uint32_t prevUpgrades = upgradesApplied;
+      EngineMode::commitRequested();
+      upgradesApplied = EngineMode::upgradesMask();
+      applyUpgradeTransitions(prevUpgrades ^ upgradesApplied, shelfSnapNeeded);
     }
     const bool postParallel = appliedEnabled[3] && (models[3] || irs[3]);
     const bool postHaveA = appliedEnabled[2] && (models[2] || irs[2]);

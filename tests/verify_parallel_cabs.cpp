@@ -840,7 +840,8 @@ void verifyMulticoreModels(const std::string& standard, const std::string& a2,
   };
   auto latency = [](int mode) {
     const int factor = pipelineFactor(mode, 96000.0);
-    return static_cast<float>(NAMRig::gradedCascadeLatencyFrames(factor));
+    return factor == 2 ? 23.0f : factor == 4 ? 35.0f : factor == 8 ? 41.0f
+         : factor == 16 ? 44.0f : factor == 32 ? 45.0f : 0.0f;
   };
   pair.set(47, 0);
   pair.paths({{Stage::Pedal, standard}, {Stage::Amp, a2},
@@ -897,7 +898,7 @@ void verifyMulticoreModels(const std::string& standard, const std::string& a2,
     for (unsigned i = 0; i < 48; ++i)
       pair.run(static_cast<uint32_t>(block), false, true,
                i % 3 == 0 ? mach_absolute_time() : 0);
-    check(pair.serial.controls[29] == 140.0f, "32/64-frame phase dispatch preserves dual True8 latency");
+    check(pair.serial.controls[29] == 82.0f, "32/64-frame phase dispatch preserves dual True8 latency");
   }
   for (Host* host : {&pair.serial, &pair.parallel}) {
     host->plugin.setMaxBufferSize(kBlockLength);
@@ -906,11 +907,11 @@ void verifyMulticoreModels(const std::string& standard, const std::string& a2,
   for (size_t port : {7u, 8u, 9u, 47u}) {
     pair.set(port, 0);
     pair.sweep(3);
-    check(pair.serial.controls[29] == (port == 47u ? 70.0f : 140.0f),
+    check(pair.serial.controls[29] == (port == 47u ? 41.0f : 82.0f),
           "pedal/amp/cab bypass switches preserve exact True8 topology latency");
     pair.set(port, 1);
     pair.sweep(3);
-    check(pair.serial.controls[29] == 140.0f, "dual NAM topology restored after bypass");
+    check(pair.serial.controls[29] == 82.0f, "dual NAM topology restored after bypass");
   }
   for (const auto& path : {a2, standard, lstm, standard}) {
     pair.paths({{Stage::Pedal, path}, {Stage::Amp, path},
@@ -960,7 +961,8 @@ void verifyPlugins(double rate, const std::string& wave, const std::string& lstm
     pair.set(53, 0); pair.set(54, 0); pair.set(33, 0); pair.set(59, 0);
     pair.steady(true, true, true, factor, 0, native);
     check(pair.serial.loads[3] == cabBLoads + 1, "amp_oversample changes reload Cab B to follow cabinet oversampling");
-    const int latency = static_cast<int>(NAMRig::gradedCascadeLatencyFrames(factor));
+    const int latency = factor == 2 ? 23 : factor == 4 ? 35 : factor == 8 ? 41
+                      : factor == 16 ? 44 : factor == 32 ? 45 : 0;
     // Pedal + phase-split LSTM amp merge into one True cascade + parallel Cab A/B cascade.
     const float expectedLatency = static_cast<float>(latency) * 2.0f;
     check(pair.serial.controls[29] == expectedLatency,
@@ -1342,7 +1344,8 @@ void verifyAlignment(double rate, const TempWavs& fixtures) {
       pair.set(21, static_cast<float>(mode));
       const int factor = mode == 0 ? 1 : pipelineFactor(mode, rate);
       const size_t cabLat = !trueCab ? 0u
-          : static_cast<size_t>(NAMRig::gradedCascadeLatencyFrames(factor));
+          : (factor == 2 ? 23u : factor == 4 ? 35u : factor == 8 ? 41u
+           : factor == 16 ? 44u : factor == 32 ? 45u : 0u);
       for (float alignment : {-10.0f, -3.5f, 0.0f, 3.5f, 10.0f}) {
         testSection = "real impulse alignment " + std::to_string(alignment) +
                       " ms, mode " + std::to_string(mode) + " at " + std::to_string(rate);

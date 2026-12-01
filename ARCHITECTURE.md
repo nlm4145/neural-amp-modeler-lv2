@@ -232,7 +232,7 @@ Verification: `python3 tests/test_local_tone_matcher.py`; real-engine smoke via
 | 16 | `tuner_enable` | in | toggle |
 | 17 | `tuner_note` | out | MIDI note, −1 = none |
 | 18 | `tuner_cents` | out | ±50 |
-| 29 | `latency` | out | frames, `lv2:latency` for host PDC (graded True cascade delay: 2x=59, 4x=67, 8x=70, 16x=71, 32x=71 per group; 0 at base rate) |
+| 29 | `latency` | out | frames, `lv2:latency` for host PDC (True cascade delay: 2x=23, 4x=35, 8x=41 per group; 0 at base rate) |
 | 30 | `transformer_type` | in | Amp output-transformer profile (0..12): Captured/Off, Modern, US Vintage, UK Vintage, Small Iron, Tight Metal, Extended Range, Thrash Bite, Doom Iron, Studio Linear, Tweed Bloom, Class-A Chime, Bass Iron |
 | 31 | `output_r` | audio out | Right channel of the cabinet mix |
 | 32 | `stereo_width` | in | 0–100%; equal-power pan spread between Cab A (left) and Cab B (right). Each cabinet keeps its own stereo image at every setting; 0 = both cabinets summed to the same dual-mono blend Spatial OFF uses |
@@ -432,8 +432,8 @@ is no resampler. Consequences:
   the stage in DOWN(session/native) → model → UP on the stage's own converter
   bank (`Plugin::runNativeDomain`). The converters emit a count that jitters
   around the block size on odd block sizes, so a small output queue turns the
-  pass into an exact, block-size-independent delay (119 frames at 2:1, 181 at
-  4:1, 273 at 8:1) that is added to `lv2:latency`; the first frames after a
+  pass into an exact, block-size-independent delay (47 frames at 2:1, 141 at
+  4:1, 329 at 8:1) that is added to `lv2:latency`; the first frames after a
   converter reset are silence. Mode NONE keeps the unadapted reference
   behaviour. A native-rate AMP model cannot join a True domain, so with a
   True mode selected its analog-modelled stages get their own: UP → overdrive,
@@ -505,19 +505,12 @@ saved-session compatibility and is ignored by DSP:
   model does with no compensation.
 - **Mode 1 — Legacy**: models load at the session rate — the
   long-standing dilation behavior, unchanged from before this feature.
-- **Mode 2 — True 2x..32x**: the pedal + amp stages (and `.nam` cab models)
-  run inside a genuine oversampled domain — UP(Nx) → model → DOWN(1x)
-  via a graded multi-rate polyphase FIR cascade in `src/oversample.{h,cpp}`:
+- **Mode 2 — True 2x**: the pedal + amp stages (and `.nam` cab models)
+  run inside a genuine oversampled domain — UP(2x) → model → DOWN(1x)
+  via a half-band polyphase pair in `src/oversample.{h,cpp}`:
 
-- Graded cascade (`setCascadeLevel(0..4)`): Level 0 (`1x <-> 2x`) uses a
-  119-tap dual-branch Kaiser low-pass (`fc = 21.7/96.0`, β = 8.85, exact
-  linear phase and unity DC gain on both branches, ~89 dB stopband right at
-  base Nyquist and >99 dB above 28 kHz), eliminating `18–24 kHz` converter
-  imaging into high-gain stages and `24–30 kHz` alias foldback; Levels 1..4
-  use progressively shorter Kaiser half-bands (`31 / 23 / 19 / 15` taps,
-  `>89..94 dB` rejection across their wide transition bands). Standalone
-  default-constructed `Up2x`/`Down2x` retain the 47-tap Kaiser half-band
-  reference (`tests/test_oversample_2x.py`).
+- 47-tap Kaiser half-band prototype (β=9, ~100 dB stopband), exact identity
+  phase, exact DC gains, ~98 dB imaging rejection, <0.1 dB passband ripple.
 - Models are re-created at `2*sampleRate` external rate (worker thread) when
   the mode switches to True 2x — dilation scaling then matches the 2x
   domain, so a 48k model in a 96k session runs 4x-dilated inside the
@@ -683,8 +676,8 @@ NeuralAudio's oversampling multiplies WaveNet dilations by
   the stage in DOWN(session/native) → model → UP on the stage's own converter
   bank (`Plugin::runNativeDomain`). The converters emit a count that jitters
   around the block size on odd block sizes, so a small output queue turns the
-  pass into an exact, block-size-independent delay (119 frames at 2:1, 181 at
-  4:1, 273 at 8:1) that is added to `lv2:latency`; the first frames after a
+  pass into an exact, block-size-independent delay (47 frames at 2:1, 141 at
+  4:1, 329 at 8:1) that is added to `lv2:latency`; the first frames after a
   converter reset are silence. Mode NONE keeps the unadapted reference
   behaviour. A native-rate AMP model cannot join a True domain, so with a
   True mode selected its analog-modelled stages get their own: UP → overdrive,

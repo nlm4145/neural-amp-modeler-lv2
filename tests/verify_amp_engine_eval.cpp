@@ -288,10 +288,9 @@ void testT11ModelRateResampling(const TempDir& tmp) {
   const double magPeak = measureTone(1002.273);
   const double notchEnhDb = toDb(magNotch / std::max(1.0e-9, magPeak));
   check(notchEnhDb < -25.0, "T1.1 resampled 44.1k WaveNet @ True 8x preserves exact 501 Hz notch", notchEnhDb, true);
-  const float expectedT11Lat = static_cast<float>(
-      76 + std::lround(NAMRig::gradedCascadeLatencyFrames(16) * 48000.0 / 44100.0));
+  const float expectedT11Lat = static_cast<float>(76 + std::lround(44.0 * 48000.0 / 44100.0));
   check(std::fabs(latEnh - expectedT11Lat) <= 1.0f,
-        "T1.1 reports exact rational + True 8x latency (~153 frames)", latEnh, true);
+        "T1.1 reports exact rational + True 8x latency (~124 frames)", latEnh, true);
 }
 
 // ---- Test 2: T1.2 Inter-Stage DC Blocking ----
@@ -345,20 +344,17 @@ void testT13BandLimit() {
   const double pb5k = measureGainDb(5000.0);
   const double sb36kEnh = measureGainDb(36000.0);
   const double sb48kEnh = measureGainDb(48000.0);
-  check(pb5k > -0.45, "T1.3 TBB8-Cauer inter-stage filter preserves 5 kHz guitar top-end (> -0.45 dB)", pb5k, true);
-  check(sb36kEnh < -37.0, "T1.3 rejects 36 kHz mirrored-passband content by > 37 dB", sb36kEnh, true);
-  check(sb48kEnh < -40.0, "T1.3 suppresses 48 kHz ultrasonic content by > 40 dB", sb48kEnh, true);
+  check(pb5k > -0.45, "T1.3 Bessel6 inter-stage filter preserves 5 kHz guitar top-end (> -0.45 dB)", pb5k, true);
+  check(sb36kEnh < -22.0, "T1.3 rejects 36 kHz mirrored-passband content by > 22 dB", sb36kEnh, true);
+  check(sb48kEnh < -35.0, "T1.3 suppresses 48 kHz ultrasonic content by > 35 dB", sb48kEnh, true);
 
-  // Verify Clean OD and Drive 0% clean boost report isPureClean() == true while TS @ Drive 50% is nonlinear
-  Overdrive odClean, odTsZero, odTs;
+  // Verify Clean OD voicing reports isPureClean() == true while TS @ Drive 50% is nonlinear
+  Overdrive odClean, odTs;
   std::vector<float> x(256, 0.1f);
   odClean.process(x.data(), x.size(), 48000.0, 50.0f, 50.0f, 3.0f, 720.0f, 4.0f, true);
   std::fill(x.begin(), x.end(), 0.1f);
-  odTsZero.process(x.data(), x.size(), 48000.0, 0.0f, 50.0f, 6.0f, 720.0f, 0.0f, true);
-  std::fill(x.begin(), x.end(), 0.1f);
   odTs.process(x.data(), x.size(), 48000.0, 50.0f, 50.0f, 3.0f, 720.0f, 0.0f, true);
   check(odClean.isPureClean(), "Overdrive Clean voicing reports isPureClean() == true");
-  check(odTsZero.isPureClean(), "Overdrive TS voicing @ Drive 0% (distortionless boost) reports isPureClean() == true");
   check(!odTs.isPureClean(), "Overdrive TS voicing @ Drive 50% reports isPureClean() == false");
 }
 
@@ -618,6 +614,166 @@ void testClickFreeCalibrationSwitch() {
   EngineMode::setInputCalibrationDbu(EngineMode::kDefaultInputCalibrationDbu);
 }
 
+// ---- Test 9: Click-Free DSP Sound Upgrades A/B Switch ----
+void testClickFreeDspUpgradesABSwitch() {
+  std::printf("== 9. Click-Free Runtime DSP Sound Upgrades A/B Switch ==\n");
+  EngineMode::setUpgradesMask(EngineMode::kDefaultUpgradesMask);
+  MiniHost host;
+  host.init(48000.0, 128);
+  host.ctrl[7] = 0.0f;
+  host.ctrl[8] = 0.0f;
+  host.ctrl[9] = 0.0f;
+  host.ctrl[33] = 40.0f;  // Room active so reverb tail rides rackTransitionActive fade
+  host.ctrl[37] = 35.0f;  // Plate Reverb active
+
+  std::vector<float> in(128);
+  for (int b = 0; b < 5; ++b) {
+    for (size_t i = 0; i < 128; ++i)
+      in[i] = 0.25f * std::sin(2.0f * static_cast<float>(kPi) * 330.0f * (b * 128 + i) / 48000.0f);
+    host.runBlock(in.data(), 128);
+  }
+
+  // Toggle all upgrades OFF (Legacy Reference) via click-safe UI request
+  EngineMode::requestUpgradesMask(0u);
+  bool sawFadeOff = false, allFinite = true;
+  float worstStep = 0.0f, prevSample = host.outL.back();
+  for (int b = 0; b < 15; ++b) {
+    for (size_t i = 0; i < 128; ++i)
+      in[i] = 0.25f * std::sin(2.0f * static_cast<float>(kPi) * 330.0f * ((b + 5) * 128 + i) / 48000.0f);
+    host.runBlock(in.data(), 128);
+    if (host.plugin.currentTransitionPhase() != Plugin::TransitionPhase::Steady) sawFadeOff = true;
+    for (float s : host.outL) {
+      if (!std::isfinite(s)) allFinite = false;
+      worstStep = std::max(worstStep, std::fabs(s - prevSample));
+      prevSample = s;
+    }
+  }
+  check(sawFadeOff && EngineMode::upgradesMask() == 0u,
+        "EngineMode::requestUpgradesMask(0) fades to silence and commits Legacy Reference");
+
+  // Toggle all upgrades back ON
+  EngineMode::requestUpgradesMask(EngineMode::kUpgradeAll);
+  bool sawFadeOn = false;
+  for (int b = 0; b < 15; ++b) {
+    for (size_t i = 0; i < 128; ++i)
+      in[i] = 0.25f * std::sin(2.0f * static_cast<float>(kPi) * 330.0f * ((b + 20) * 128 + i) / 48000.0f);
+    host.runBlock(in.data(), 128);
+    if (host.plugin.currentTransitionPhase() != Plugin::TransitionPhase::Steady) sawFadeOn = true;
+    for (float s : host.outL) {
+      if (!std::isfinite(s)) allFinite = false;
+      worstStep = std::max(worstStep, std::fabs(s - prevSample));
+      prevSample = s;
+    }
+  }
+  check(sawFadeOn && EngineMode::upgradesMask() == EngineMode::kUpgradeAll,
+        "EngineMode::requestUpgradesMask(kUpgradeAll) restores all DSP upgrades cleanly");
+  check(allFinite && worstStep < 0.08f,
+        "Live A/B DSP upgrade toggle stays finite and click-free with active Reverb/Room",
+        worstStep, true);
+  EngineMode::setUpgradesMask(EngineMode::kDefaultUpgradesMask);
+}
+
+// ---- Test 10: Palm-Mute Pocket Tightener & True-Peak Headroom Guard ----
+void testPalmPocketAndHeadroomGuard() {
+  std::printf("== 10. Palm-Mute Pocket Tightener & True-Peak Headroom Guard ==\n");
+  constexpr double rate = 96000.0;
+
+  // 1. Sustained D5 power chord (73.4 Hz + 146.8 Hz + rich >700 Hz harmonics) stays untouched (0.00 dB).
+  {
+    const size_t N = static_cast<size_t>(rate * 0.4);
+    std::vector<float> chord(N);
+    for (size_t i = 0; i < N; ++i) {
+      const double t = static_cast<double>(i) / rate;
+      chord[i] = static_cast<float>(0.10 * std::sin(2.0 * kPi * 73.42 * t) +
+                                    0.08 * std::sin(2.0 * kPi * 146.83 * t) +
+                                    0.05 * std::sin(2.0 * kPi * 880.0 * t) +
+                                    0.03 * std::sin(2.0 * kPi * 1760.0 * t));
+    }
+    auto out = chord;
+    PalmPocketTightener pocket;
+    pocket.prepare(rate);
+    pocket.process(out.data(), N, rate, true);
+    double maxDiff = 0.0;
+    for (size_t i = N / 4; i < N; ++i)
+      maxDiff = std::max(maxDiff, static_cast<double>(std::fabs(out[i] - chord[i])));
+    check(maxDiff < 1.0e-6, "PalmPocketTightener leaves sustained power chords bit-transparent", maxDiff, true);
+  }
+
+  // 2. Palm-mute chug: preserves 0-22 ms 85 Hz knock while tightening 65-115 ms decaying low tail.
+  {
+    const size_t N = static_cast<size_t>(rate * 0.14);
+    std::vector<float> chug(N);
+    for (size_t i = 0; i < N; ++i) {
+      const double t = static_cast<double>(i) / rate;
+      const double envLow = std::exp(-t / 0.065);
+      const double envPick = std::exp(-t / 0.008); // palm damps >700 Hz after pick strike
+      chug[i] = static_cast<float>(0.12 * envLow * std::sin(2.0 * kPi * 85.0 * t) +
+                                   0.06 * envPick * std::sin(2.0 * kPi * 1400.0 * t));
+    }
+    auto out = chug;
+    PalmPocketTightener pocket;
+    pocket.prepare(rate);
+    pocket.process(out.data(), N, rate, true);
+
+    auto rmsRange = [&](const std::vector<float>& v, double t0, double t1) {
+      const size_t i0 = static_cast<size_t>(t0 * rate);
+      const size_t i1 = std::min(v.size(), static_cast<size_t>(t1 * rate));
+      double s = 0.0;
+      for (size_t i = i0; i < i1; ++i) s += static_cast<double>(v[i]) * v[i];
+      return std::sqrt(s / std::max<size_t>(1, i1 - i0));
+    };
+    const double onsetChangeDb = toDb(rmsRange(out, 0.0, 0.022) / rmsRange(chug, 0.0, 0.022));
+    const double tailChangeDb = toDb(rmsRange(out, 0.065, 0.115) / rmsRange(chug, 0.065, 0.115));
+    check(std::fabs(onsetChangeDb) < 0.25,
+          "PalmPocketTightener preserves 0-22 ms 85 Hz palm-mute knock (< 0.25 dB)", onsetChangeDb, true);
+    check(tailChangeDb < -3.5,
+          "PalmPocketTightener accelerates 65-115 ms post-chug 85 Hz decay (> 3.5 dB cut)", tailChangeDb, true);
+  }
+
+  // 3. Dead-string hand-mute stop thump (muffled 85 Hz with no >680 Hz pick transient) is strongly attenuated.
+  {
+    const size_t N = static_cast<size_t>(rate * 0.08);
+    std::vector<float> thump(N);
+    for (size_t i = 0; i < N; ++i) {
+      const double t = static_cast<double>(i) / rate;
+      thump[i] = static_cast<float>(0.035 * std::sin(2.0 * kPi * 85.0 * t));
+    }
+    auto out = thump;
+    PalmPocketTightener pocket;
+    pocket.prepare(rate);
+    pocket.process(out.data(), N, rate, true);
+    double inSq = 0.0, outSq = 0.0;
+    for (size_t i = N / 4; i < N; ++i) {
+      inSq += static_cast<double>(thump[i]) * thump[i];
+      outSq += static_cast<double>(out[i]) * out[i];
+    }
+    const double cutDb = 10.0 * std::log10(outSq / inSq);
+    check(cutDb < -8.0,
+          "PalmPocketTightener suppresses dead-string hand-mute 85 Hz stop thump (> 8 dB)", cutDb, true);
+  }
+
+  // 4. Adaptive True-Peak ceiling guard (-0.15 dBFS) prevents 0 dBFS clips and recovers fast.
+  {
+    const size_t N = static_cast<size_t>(rate * 0.10);
+    std::vector<float> l(N, 0.35f), r(N, 0.35f);
+    // 2 ms +2 dBFS transient burst at t = 0..2 ms
+    const size_t burstEnd = static_cast<size_t>(0.002 * rate);
+    for (size_t i = 0; i < burstEnd; ++i) {
+      l[i] = r[i] = static_cast<float>(1.26 * std::sin(2.0 * kPi * 90.0 * i / rate + 1.1));
+    }
+    MasterOutput guard;
+    guard.initialize(rate);
+    guard.process(l.data(), r.data(), static_cast<uint32_t>(N), -0.15f, 0.0f, true);
+    float peak = 0.0f;
+    for (float s : l) peak = std::max(peak, std::fabs(s));
+    const float ceilLin = std::pow(10.0f, -0.15f * 0.05f);
+    const float recoveredGain = l[static_cast<size_t>(0.060 * rate)] / 0.35f;
+    check(peak <= ceilLin + 1.0e-5f && recoveredGain > 0.96f,
+          "True-Peak -0.15 dBFS guard eliminates 0 dBFS clipping and recovers within 60 ms",
+          recoveredGain, true);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -630,6 +786,8 @@ int main() {
   testT23SpeakerPalmMuteDynamics();
   testT25PreAmpTightAndBrightCap();
   testClickFreeCalibrationSwitch();
+  testClickFreeDspUpgradesABSwitch();
+  testPalmPocketAndHeadroomGuard();
 
   std::printf("\n%s (%d failures)\n", failures == 0 ? "ALL PASSED" : "FAILED", failures);
   return failures == 0 ? 0 : 1;

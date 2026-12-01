@@ -249,9 +249,9 @@ int main(int argc, char** argv) {
                   rate, off.latency, off.aliasDb);
     check(off.latency == 0.0f, message);
 
-    // True Nx means N x 96 kHz. One graded cascade is 70 / 71 / 71 frames at 8x / 16x / 32x.
+    // True Nx means N x 96 kHz. One cascade is 41 / 44 / 45 frames at 8x / 16x / 32x.
     const int factor8 = rate < 72000.0 ? 16 : 8;
-    const float cascade8 = static_cast<float>(NAMRig::gradedCascadeLatencyFrames(factor8));
+    const float cascade8 = factor8 == 16 ? 44.0f : 41.0f;
     std::snprintf(message, sizeof(message),
                   "%.0f Hz: True 8x runs the LSTM in the True domain (latency %.0f = one %dx cascade %.0f)",
                   rate, true8.latency, factor8, cascade8);
@@ -262,14 +262,14 @@ int main(int argc, char** argv) {
     check(true8.aliasDb <= -80.0, message);
 
     const int factor16 = rate < 72000.0 ? 32 : 16;
-    const float cascade16 = static_cast<float>(NAMRig::gradedCascadeLatencyFrames(factor16));
+    const float cascade16 = factor16 == 32 ? 45.0f : 44.0f;
     std::snprintf(message, sizeof(message),
                   "%.0f Hz: True 16x runs the LSTM in the True domain (latency %.0f = one %dx cascade %.0f, alias %.1f dB)",
                   rate, true16.latency, factor16, cascade16, true16.aliasDb);
     check(true16.latency == cascade16 && true16.aliasDb <= -80.0, message);
 
     const int factor32 = 32;
-    const float cascade32 = static_cast<float>(NAMRig::gradedCascadeLatencyFrames(factor32));
+    const float cascade32 = 45.0f;
     std::snprintf(message, sizeof(message),
                   "%.0f Hz: True 32x runs the LSTM in the True domain (latency %.0f = one %dx cascade %.0f, alias %.1f dB)",
                   rate, true32.latency, factor32, cascade32, true32.aliasDb);

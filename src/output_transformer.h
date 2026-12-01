@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 
+#include "amp_engine_mode.h"
 #include "transformer_controls.h"
 
 namespace NAMRig {
@@ -89,6 +90,9 @@ public:
 
   void reset() {
     flux_ = 0.0;
+    prevX_ = 0.0;
+    prevRawRes_ = 0.0;
+    fluxPrimed_ = false;
     saturatedFlux_ = 0.0;
     dcPrevIn_ = 0.0;
     dcPrevOut_ = 0.0;
@@ -100,7 +104,8 @@ public:
   }
 
   void process(float* samples, size_t count, double sampleRate, int profile,
-               const TransformerAdjustments& adjustments = kTransformerControlDefaults) {
+               const TransformerAdjustments& adjustments = kTransformerControlDefaults,
+               bool enhanced = EngineMode::hasUpgrade(EngineMode::kUpgradeAnalogStages)) {
     if (!samples || count == 0) return;
     profile = clampProfile(profile);
     sampleRate = std::isfinite(sampleRate) ? std::max(8000.0, sampleRate) : 48000.0;
@@ -111,8 +116,10 @@ public:
       target[i] = std::isfinite(adjustments[i])
           ? std::clamp(adjustments[i], c.minimum, c.maximum) : c.defaultValue;
     }
-    if (profile != profile_ || std::fabs(sampleRate - sampleRate_) > 0.5)
-      configure(profile, sampleRate, target);
+    if (profile != profile_ || std::fabs(sampleRate - sampleRate_) > 0.5 ||
+        enhanced != enhanced_) {
+      configure(profile, sampleRate, target, enhanced);
+    }
     if (profile_ == kCaptured) return;
 
     const double dcR = std::exp(-2.0 * kPi * 5.0 / sampleRate_);
@@ -150,13 +157,33 @@ public:
       double x = highPass_.process(samples[i]);
       x = voice_.process(x);
 
-      flux_ += fluxCoeff_ * (x - flux_);
-      const double saturated =
-          (sigmoid(drive_ * flux_ + asymmetry_) - sigAsym) / drive_;
-      const double coreVoltage =
-          (saturated - (1.0 - fluxCoeff_) * saturatedFlux_) / fluxCoeff_;
-      saturatedFlux_ = saturated;
-      const double rawResidual = coreVoltage - x;
+      double rawResidual = 0.0;
+      if (enhanced_) {
+        const double xm = fluxPrimed_ ? (0.5 * (prevX_ + x)) : x;
+        fluxPrimed_ = true;
+        prevX_ = x;
+
+        flux_ += fluxCoeff_ * (xm - flux_);
+        const double satMid = (sigmoid(drive_ * flux_ + asymmetry_) - sigAsym) / drive_;
+        const double resMid = (satMid - (1.0 - fluxCoeff_) * saturatedFlux_) / fluxCoeff_ - xm;
+        saturatedFlux_ = satMid;
+
+        flux_ += fluxCoeff_ * (x - flux_);
+        const double satCur = (sigmoid(drive_ * flux_ + asymmetry_) - sigAsym) / drive_;
+        const double resCur = (satCur - (1.0 - fluxCoeff_) * saturatedFlux_) / fluxCoeff_ - x;
+        saturatedFlux_ = satCur;
+
+        rawResidual = 0.25 * prevRawRes_ + 0.5 * resMid + 0.25 * resCur;
+        prevRawRes_ = resCur;
+      } else {
+        flux_ += fluxCoeff_ * (x - flux_);
+        const double saturated =
+            (sigmoid(drive_ * flux_ + asymmetry_) - sigAsym) / drive_;
+        const double coreVoltage =
+            (saturated - (1.0 - fluxCoeff_) * saturatedFlux_) / fluxCoeff_;
+        saturatedFlux_ = saturated;
+        rawResidual = coreVoltage - x;
+      }
       const double coreResidual = rawResidual - dcPrevIn_ + dcR * dcPrevOut_;
       dcPrevIn_ = rawResidual;
       dcPrevOut_ = coreResidual;
@@ -224,8 +251,32 @@ private:
     f.a2 = (1.0 - alpha) / a0;
   }
 
-  static void setLowPass(Biquad& f, double hz, double rate) {
-    const double w = 2.0 * kPi * hz / rate;
+  static void setLowPass(Biquad& f, double hz, double rate, bool analogMatched = false) {
+    // Analog-matched 2nd-order Butterworth LP with finite Nyquist gain g1 when
+    // cutoff approaches fs/2 (eliminates RBJ double-zero Nyquist cramping at 48 kHz).
+    if (analogMatched && hz > 0.24 * rate) {
+      const double omegaR = (0.5 * rate) / std::max(1.0, hz);
+      const double g1Sq = 1.0 / (1.0 + omegaR * omegaR * omegaR * omegaR);
+      const double g1 = std::sqrt(g1Sq);
+      const double gmSq = g1Sq >= 0.25 ? (0.5 * (1.0 + g1Sq)) : 0.5;
+      const double fm = hz * std::pow(1.0 / gmSq - 1.0, 0.25);
+      const double wm = std::tan(kPi * std::min(fm, 0.49 * rate) / rate);
+      const double xRatio = (1.0 - gmSq) / std::max(1.0e-12, gmSq - g1Sq);
+      const double wp = wm / std::pow(xRatio, 0.25);
+      const double wz = wp / std::sqrt(g1);
+      constexpr double kSqrt2 = 1.4142135623730951;
+      const double ip1 = kSqrt2 / wp, ip2 = 1.0 / (wp * wp);
+      const double iz1 = kSqrt2 / wz, iz2 = 1.0 / (wz * wz);
+      const double a0 = 1.0 + ip1 + ip2;
+      f.b0 = (1.0 + iz1 + iz2) / a0;
+      f.b1 = 2.0 * (1.0 - iz2) / a0;
+      f.b2 = (1.0 - iz1 + iz2) / a0;
+      f.a1 = 2.0 * (1.0 - ip2) / a0;
+      f.a2 = (1.0 - ip1 + ip2) / a0;
+      return;
+    }
+    const double clampedHz = std::min(hz, 0.42 * rate);
+    const double w = 2.0 * kPi * clampedHz / rate;
     const double c = std::cos(w), s = std::sin(w);
     const double alpha = s / (2.0 * 0.7071067811865476);
     const double a0 = 1.0 + alpha;
@@ -237,11 +288,16 @@ private:
   }
 
   static void setPeaking(Biquad& f, double hz, double gainDb, double q,
-                         double rate) {
+                         double rate, bool decramp = false) {
     const double A = std::pow(10.0, gainDb / 40.0);
     const double w = 2.0 * kPi * hz / rate;
     const double c = std::cos(w), s = std::sin(w);
-    const double alpha = s / (2.0 * q);
+    // Compensate RBJ Nyquist Q pinching so 4-10 kHz leakage resonances keep
+    // their analog bandwidth at 48/96 kHz as well as 384/768 kHz.
+    const double qEff = decramp
+        ? q * (0.5 + 0.5 * (w / std::max(1.0e-6, s)))
+        : q;
+    const double alpha = s / (2.0 * qEff);
     const double a0 = 1.0 + alpha / A;
     f.b0 = (1.0 + alpha * A) / a0;
     f.b1 = -2.0 * c / a0;
@@ -250,9 +306,11 @@ private:
     f.a2 = (1.0 - alpha / A) / a0;
   }
 
-  void configure(int profile, double rate, const TransformerAdjustments& target) {
+  void configure(int profile, double rate, const TransformerAdjustments& target,
+                 bool enhanced = true) {
     profile_ = clampProfile(profile);
     sampleRate_ = rate;
+    enhanced_ = enhanced;
     reset();
     std::copy(target.begin(), target.end(), adjustments_.begin());
     smoothCoeff_ = 1.0 - std::exp(-32.0 / (sampleRate_ * 0.020));
@@ -263,17 +321,19 @@ private:
   void applyParameters(const Parameters& p) {
     const double band = sampleRate_ * 0.42;
     setHighPass(highPass_, p.lowCutHz, sampleRate_);
-    setPeaking(voice_, std::min(p.voiceHz, band), p.voiceDb, p.voiceQ, sampleRate_);
+    setPeaking(voice_, std::min(p.voiceHz, band), p.voiceDb, p.voiceQ, sampleRate_, enhanced_);
     setPeaking(leakage_, std::min(p.leakageHz, band * 0.9), p.leakageDb,
-               p.leakageQ, sampleRate_);
-    setLowPass(highCut_, std::min(p.highCutHz, band), sampleRate_);
+               p.leakageQ, sampleRate_, enhanced_);
+    setLowPass(highCut_, enhanced_ ? p.highCutHz : std::min(p.highCutHz, band),
+               sampleRate_, enhanced_);
     // Both flux samples must use the same drive curve, or the inverse
     // integrator amplifies the curve change into a voltage impulse.
     if (p.drive != drive_) {
       saturatedFlux_ =
           (sigmoid(p.drive * flux_ + p.asymmetry) - sigmoid(p.asymmetry)) / p.drive;
     }
-    fluxCoeff_ = 1.0 - std::exp(-2.0 * kPi * p.fluxHz / sampleRate_);
+    const double coreRate = enhanced_ ? (2.0 * sampleRate_) : sampleRate_;
+    fluxCoeff_ = 1.0 - std::exp(-2.0 * kPi * p.fluxHz / coreRate);
     drive_ = p.drive;
     saturationMix_ = p.saturationMix;
     asymmetry_ = p.asymmetry;
@@ -282,11 +342,15 @@ private:
 
   int profile_ = kCaptured;
   double sampleRate_ = 0.0;
+  bool enhanced_ = true;
   std::array<double, kTransformerControlCount> adjustments_{};
   double smoothCoeff_ = 1.0;
   size_t chunkRemaining_ = 0;
   Biquad highPass_, leakage_, voice_, highCut_;
   double flux_ = 0.0;
+  double prevX_ = 0.0;
+  double prevRawRes_ = 0.0;
+  bool fluxPrimed_ = false;
   double saturatedFlux_ = 0.0;
   double dcPrevIn_ = 0.0;
   double dcPrevOut_ = 0.0;
