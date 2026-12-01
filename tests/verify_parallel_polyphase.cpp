@@ -190,7 +190,9 @@ void testExecutor() {
   require(PolyphaseWorker::helpersFor(1, 16, 16) == 1, "respect available helper cap");
   require(PolyphaseWorker::helpersFor(3, 2, 32) == 1, "old long-block policy unchanged");
   require(PolyphaseWorker::helpersFor(6, 16, 32) == 3, "True 8x stays on one cluster (3 helpers)");
-  require(PolyphaseWorker::helpersFor(6, 32, 32) == 4, "True 16x expands onto second cluster");
+  require(PolyphaseWorker::helpersFor(6, 32, 16) == 6, "96 kHz / 32-sample True 16x uses all six helpers");
+  require(PolyphaseWorker::helpersFor(6, 32, 32) == 6, "True 16x expands across all six helpers");
+  require(PolyphaseWorker::helpersFor(6, 64, 16) == 6, "96 kHz / 32-sample True 32x uses all six helpers");
   require(PolyphaseWorker::helpersFor(6, 64, 32) == 6, "True 32x uses all six helpers");
   require(PolyphaseWorker::helpersFor(7, 64, 32) == 7, "True 32x scales up to kMaxHelpers");
   static_assert(std::is_base_of<PolyphaseModel::Executor, PolyphaseWorker>::value);

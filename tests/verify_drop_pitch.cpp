@@ -477,8 +477,8 @@ void processInBlocks(NAMRig::DropPitch& dp, std::vector<float>& buf, int semiton
 }
 
 void testReportedLatencyIsLow() {
-  // Fixed pedal-grade latency: ~11-13 ms for typical -1..-5 st drops at 48-192 kHz,
-  // <= 16.0 ms across the full -12..+12 semitone range down to 44.1 kHz.
+  // Gabor-consistent studio pedal latency (44 ms zero-phase Sine + 10 ms 4x COLA):
+  // ~21-22.6 ms for typical -1..-5 st drops at 48-192 kHz, <= 28.0 ms down to -12 st / 44.1 kHz.
   for (double sr : {44100.0, 48000.0, 96000.0, 192000.0}) {
     NAMRig::DropPitch dp;
     dp.prepare(sr);
@@ -489,9 +489,9 @@ void testReportedLatencyIsLow() {
       } else {
         assert(ms > 0.0);
         if (sr >= 48000.0 && st >= -5 && st < 0) {
-          assert(ms <= 13.5);
+          assert(ms <= 23.0);
         }
-        assert(ms <= (st < 0 ? 16.0 : 14.0));
+        assert(ms <= (st < 0 ? 28.0 : 22.0));
       }
     }
   }
@@ -572,6 +572,102 @@ void testSemitoneChangeIsImmediate() {
   assert(magNew > magOld * 8.0);
 }
 
+void testLowStringHarmonicPurity() {
+  // Open E2 (82.41 Hz, 10 harmonics) at 96 kHz / 32-sample blocks dropped -2 st must
+  // stay free of hop-rate grain modulation (<= 0.35 dB p-p flutter, >= 38 dB harmonic SINAD).
+  const double sr = 96000.0;
+  constexpr double kTwoPi = 6.28318530717958647692;
+  constexpr double f0 = 82.4069;
+  constexpr int st = -2;
+  const double fShift = f0 * std::pow(2.0, st / 12.0);
+  const size_t N = static_cast<size_t>(sr * 1.4);
+  std::vector<float> buf(N, 0.0f);
+  for (size_t i = 0; i < N; ++i) {
+    const double t = static_cast<double>(i) / sr;
+    const double env = (t < 0.15) ? 0.5 * (1.0 - std::cos(kTwoPi * 0.5 * t / 0.15)) : 1.0;
+    double v = 0.0;
+    for (int h = 1; h <= 10; ++h) {
+      v += (0.20 / static_cast<double>(h)) * std::sin(kTwoPi * (f0 * h) * t + 0.3 * h);
+    }
+    buf[i] = static_cast<float>(v * env);
+  }
+  NAMRig::DropPitch dp;
+  dp.prepare(sr);
+  for (size_t off = 0; off < N; off += 32) {
+    dp.process(buf.data() + off, static_cast<uint32_t>(std::min<size_t>(32, N - off)), st);
+  }
+
+  const size_t per = static_cast<size_t>(std::llround(sr / fShift));
+  double minP = 1.0e9, maxP = 0.0;
+  for (size_t i = static_cast<size_t>(sr * 0.35); i + per < N; i += per) {
+    double e = 0.0;
+    for (size_t k = 0; k < per; ++k) e += static_cast<double>(buf[i + k]) * buf[i + k];
+    const double r = std::sqrt(e / static_cast<double>(per));
+    minP = std::min(minP, r);
+    maxP = std::max(maxP, r);
+  }
+  const double flutterDb = 20.0 * std::log10(maxP / std::max(1.0e-9, minP));
+  assert(flutterDb <= 0.35);
+
+  const size_t dftN = 65536;
+  const size_t start = N - dftN - 1024;
+  double totE = 0.0, harmE = 0.0;
+  std::vector<double> xw(dftN);
+  for (size_t n = 0; n < dftN; ++n) {
+    xw[n] = static_cast<double>(buf[start + n]) * 0.5 * (1.0 - std::cos(kTwoPi * static_cast<double>(n) / static_cast<double>(dftN)));
+    totE += xw[n] * xw[n];
+  }
+  for (int h = 1; h <= 10; ++h) {
+    const int kc = static_cast<int>(std::llround((fShift * h) * static_cast<double>(dftN) / sr));
+    for (int k = std::max(1, kc - 4); k <= kc + 4; ++k) {
+      double re = 0.0, im = 0.0;
+      const double wStep = -kTwoPi * static_cast<double>(k) / static_cast<double>(dftN);
+      const double dc = std::cos(wStep), ds = std::sin(wStep);
+      double cc = 1.0, ss = 0.0;
+      for (size_t n = 0; n < dftN; ++n) {
+        re += xw[n] * cc;
+        im += xw[n] * ss;
+        const double nc = cc * dc - ss * ds;
+        ss = ss * dc + cc * ds;
+        cc = nc;
+      }
+      harmE += 2.0 * (re * re + im * im) / static_cast<double>(dftN);
+    }
+  }
+  const double sinadDb = 10.0 * std::log10(harmE / std::max(1.0e-18, totE - harmE));
+  assert(sinadDb >= 38.0);
+}
+
+void testBlockSizeBitExactDeterminism() {
+  // The 3-stage STFT pipeline must produce bit-identical samples regardless of host callback block size
+  // (32-sample ultra-low-latency blocks vs 512-sample blocks).
+  const double sr = 96000.0;
+  constexpr double kTwoPi = 6.28318530717958647692;
+  const size_t N = static_cast<size_t>(sr * 0.45);
+  std::vector<float> src(N, 0.0f);
+  for (size_t i = 2048; i < N; ++i) {
+    const double t = static_cast<double>(i - 2048) / sr;
+    const double click = std::exp(-t / 0.0022) * 0.40 * std::sin(kTwoPi * 2900.0 * t);
+    const double chord = std::exp(-t / 0.25) *
+                         (0.32 * std::sin(kTwoPi * 82.41 * t) + 0.24 * std::sin(kTwoPi * 123.47 * t));
+    src[i] = static_cast<float>(click + chord);
+  }
+  std::vector<float> b32 = src, b512 = src;
+  NAMRig::DropPitch dp32, dp512;
+  dp32.prepare(sr);
+  dp512.prepare(sr);
+  const NAMRig::DropPitch::Params p{62.0f, 55.0f};
+  for (size_t off = 0; off < N; off += 32) {
+    dp32.process(b32.data() + off, static_cast<uint32_t>(std::min<size_t>(32, N - off)), -2, p);
+  }
+  for (size_t off = 0; off < N; off += 512) {
+    dp512.process(b512.data() + off, static_cast<uint32_t>(std::min<size_t>(512, N - off)), -2, p);
+  }
+  for (size_t i = 0; i < N; ++i) {
+    assert(b32[i] == b512[i]);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -584,16 +680,18 @@ int main() {
   testUnityGainAcrossRange();
   for (double sr : {44100.0, 48000.0, 96000.0}) {
     for (int st : {-12, -7, -3, -2, -1}) {
-      const double budgetMs = st >= -5 ? (sr >= 48000.0 ? 14.0 : 15.0) : 16.5;
+      const double budgetMs = st >= -5 ? (sr >= 48000.0 ? 24.0 : 25.0) : 29.5;
       testPickAttackLatency(sr, st, budgetMs);
       testSustainedLatency(sr, st, budgetMs);
     }
     for (int st : {2, 5, 12}) {
-      testPickAttackLatency(sr, st, 14.5);
-      testSustainedLatency(sr, st, 14.5);
+      testPickAttackLatency(sr, st, 22.0);
+      testSustainedLatency(sr, st, 22.0);
     }
   }
   testSemitoneChangeIsImmediate();
+  testLowStringHarmonicPurity();
+  testBlockSizeBitExactDeterminism();
   // Verify re-picking over a ringing low power chord across every drop setting
   // retains crisp high-frequency pick snap inside the latency-aligned 10 ms onset
   // window without interrupting the ringing chord underneath.

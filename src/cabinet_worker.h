@@ -25,7 +25,7 @@ namespace NAMRig {
 // One caller owns submit/wait; a successful submit must be followed by wait
 // before reusing the context or submitting again. stop also drains a pending
 // job. Callbacks must be bounded, real-time safe, and must not call this worker.
-class CabinetWorker {
+class alignas(128) CabinetWorker {
  public:
   CabinetWorker() = default;
   ~CabinetWorker() { stop(); }

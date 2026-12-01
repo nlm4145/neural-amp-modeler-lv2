@@ -20,9 +20,8 @@ class PolyphaseWorker final : public NeuralAudio::PolyphaseModel::Executor {
   // Short blocks can still contain substantial work when many independent
   // phases are grouped per thread. Keep tiny phase blocks serial, require at
   // least 64 native-rate samples per range below the 32-sample cutoff, and
-  // only spill past 3 helpers (second P-core cluster on Apple Silicon) when
-  // total native-rate work is large enough to amortize cross-cluster wakeups
-  // (e.g. True 16x/32x or large blocks).
+  // keep <= 16-phase jobs (True 8x) on a single 4-core P-cluster while letting
+  // True 16x (32 phases) and True 32x (64 phases) span all available helpers.
   static size_t helpersFor(size_t available, size_t phases, size_t samples) noexcept {
     if (phases < 2 || samples < 16) return 0;
     const size_t limit = std::min({available, kMaxHelpers, phases - 1});
@@ -32,10 +31,8 @@ class PolyphaseWorker final : public NeuralAudio::PolyphaseModel::Executor {
       const size_t ranges = phases / phasesPerRange;
       want = ranges > 1 ? std::min(limit, ranges - 1) : 0;
     }
-    if (want > 3) {
-      const size_t wideRanges = (phases * samples) / 192;
-      const size_t wideCap = wideRanges > 4 ? wideRanges - 1 : 3;
-      want = std::min(want, std::max<size_t>(3, wideCap));
+    if (want > 3 && phases <= 16) {
+      want = 3;
     }
     return want;
   }
@@ -94,26 +91,49 @@ class PolyphaseWorker final : public NeuralAudio::PolyphaseModel::Executor {
     const size_t available =
         std::min(helperCount_, activeHelperLimit_.load(std::memory_order_relaxed));
     const size_t helpers = helpersFor(available, phaseCount, minimumPhaseSamples);
-    struct Job {
+    if (helpers == 0) {
+      process(context, 0, phaseCount);
+      return;
+    }
+
+    // Even-phase (128-byte cache-line disjoint at >= 16 samples/phase) + wakeup-skewed
+    // contiguous partitioning:
+    //  - Pairing phases (unit = 2) keeps adjacent 64-byte phase scratch slices off shared
+    //    128-byte Apple Silicon L1/L2 cache lines while preserving sequential prefetching.
+    //  - Remainder pairs go to the already-awake caller and earliest-signaled helpers so
+    //    later-signaled cross-cluster helpers run smaller slices that absorb wakeup latency.
+    struct alignas(128) Job {
       void (*process)(void*, size_t, size_t) noexcept;
       void* context;
       size_t begin, end;
       bool published;
     };
     std::array<Job, kMaxHelpers> jobs{};
+    const size_t workers = helpers + 1;
+    const size_t unit = (phaseCount >= 2 * workers && (phaseCount & 1u) == 0u) ? 2u : 1u;
+    const size_t units = phaseCount / unit;
+    const size_t baseUnits = units / workers;
+    const size_t remUnits = units % workers;
+
+    const size_t callerEnd = (baseUnits + (remUnits > 0 ? 1u : 0u)) * unit;
+    size_t cursor = callerEnd;
     for (size_t i = 0; i < helpers; ++i) {
+      const size_t u = baseUnits + ((i + 1 < remUnits) ? 1u : 0u);
+      const size_t next = (i + 1 == helpers) ? phaseCount : (cursor + u * unit);
       auto& job = jobs[i];
-      job = {process, context, phaseCount * i / (helpers + 1),
-             phaseCount * (i + 1) / (helpers + 1), false};
+      job = {process, context, cursor, next, false};
+      cursor = next;
       // The deadline only gates admission here. Several stages submit per
       // callback with shrinking deadlines; a fixed helper constraint avoids a
       // thread_policy_set kernel call on every submission.
-      job.published = workers_[i].submitFixedConstraint([](void* context) noexcept {
-        auto& job = *static_cast<Job*>(context);
-        job.process(job.context, job.begin, job.end);
+      job.published = workers_[i].submitFixedConstraint([](void* ctx) noexcept {
+        auto& j = *static_cast<Job*>(ctx);
+        j.process(j.context, j.begin, j.end);
       }, &job, deadline_);
     }
-    process(context, phaseCount * helpers / (helpers + 1), phaseCount);
+
+    process(context, 0, callerEnd);
+
     for (size_t i = 0; i < helpers; ++i) {
       auto& job = jobs[i];
       // Rejected jobs were never published. Never retry stateful DSP after a

@@ -171,8 +171,9 @@ bool CabinetWorker::publish(void (*process)(void*) noexcept,
   if (constraint != policyConstraint_) {
     thread_time_constraint_policy_data_t policy{};
     policy.period = periodTicks_;
-    policy.computation = std::max<uint32_t>(
-        1, std::min(computationTicks_, constraint / 2));
+    policy.computation = (constraint == periodTicks_)
+        ? computationTicks_
+        : std::max<uint32_t>(1, std::min(computationTicks_, constraint / 2));
     policy.constraint = constraint;
     policy.preemptible = TRUE;
     // XNU assigns the scheduling deadline on semaphore unblock using the

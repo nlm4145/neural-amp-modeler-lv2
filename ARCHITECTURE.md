@@ -18,6 +18,7 @@ future changes (human or agent) don't have to re-derive them. Ground truth:
 | `src/speaker_dynamics.h` | Speaker impedance curve (low resonance + rising voice-coil inductance, both scaled down by Negative Feedback), Thump, excursion compression (lowers the resonance Q), low-band-only Speaker Drive |
 | `src/space_fx.h` | `AlignDelay` (cabinet alignment), `StereoDelay` (damped, soft-limited feedback), `PlateReverb` (Dattorro tank + diffused early-reflection cluster for Room) |
 | `src/dynamics.h` | Pre-amp dynamics: expander noise gate, one-knob studio compressor, and transient shaper / studio limiter |
+| `src/drop_pitch.h` | Pre-amp native-rate polyphonic Drop Pitch / Virtual Capo (-12..+12 st, ports 227, 229–230): 44 ms symmetric zero-phase Sine + 10 ms 4x-COLA dual-scale STFT, coherent-island phase locking, static LTI passive-pickup transfer compensation, and 3-stage sample-deterministic pipeline |
 | `src/overdrive.h` | Built-in analog overdrive / boost voices (Mid Drive, Clean Boost, K-Style, Fuzz/Rectified, Tight Metal, etc.) before Pedal NAM |
 | `src/pin_eq.h` | 64-pin interactive graphic/custom EQ curve processor (Pre-Amp and Post-Amp Pin EQ slots) |
 | `src/oversample.{h,cpp}`, `src/oversample_modes.h`, `src/polyphase_worker.h` | Multi-rate polyphase FIR oversampling (Off, True 2x/4x/8x/16x/32x cascades) and background worker state |
