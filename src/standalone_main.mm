@@ -959,19 +959,6 @@ class StandaloneHost {
   };
   static constexpr size_t kLegacyMulticoreHelpers = 3;
 
-  int oversampleMode() const {
-    return static_cast<int>(controls_[17] + 0.5f);
-  }
-
-  void setOversampleMode(int mode) {
-    controls_[16] = static_cast<float>(mode);
-    controls_[17] = static_cast<float>(mode);
-    if (uiDescriptor_ && uiHandle_) {
-      uiDescriptor_->port_event(uiHandle_, 20, sizeof(float), 0, &controls_[16]);
-      uiDescriptor_->port_event(uiHandle_, 21, sizeof(float), 0, &controls_[17]);
-    }
-  }
-
   MulticoreMode multicoreMode() const noexcept { return multicoreMode_; }
   size_t totalMulticoreHelpers() const noexcept { return polyphaseWorker_.helperCount(); }
   size_t activeMulticoreThreads() const noexcept {
@@ -2869,7 +2856,6 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
   NSPopUpButton* _audioPopup;
   NSMenu* _mcPillMenu;
   NSMenu* _appAudioSubmenu;
-  NSMenu* _appPerfSubmenu;
   NSMenu* _appCalibrationSubmenu;
   StandaloneAnimatedAmpView* _dockAmpView;
   std::unique_ptr<StandaloneHost> _host;
@@ -3107,35 +3093,6 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
     }
   }
 
-  // 7. PERFORMANCE MODE (OVERSAMPLING)
-  [menu addItem:[NSMenuItem separatorItem]];
-  addHeader(@"PERFORMANCE MODE (OVERSAMPLING)");
-  {
-    struct ModeEntry {
-      int mode;
-      NSString* title;
-    };
-    const ModeEntry kModes[] = {
-      {NAMRig::kOversampleTrue32, @"True 32× (Ludicrous — 3.072 MHz)"},
-      {NAMRig::kOversampleTrue16, @"True 16× (Extreme — 1.536 MHz)"},
-      {NAMRig::kOversampleTrue8, @"True 8× (Maximum Quality — Default)"},
-      {NAMRig::kOversampleTrue4, @"True 4× (Low Latency / Live)"},
-      {NAMRig::kOversampleTrue2, @"True 2× (Ultra-Low CPU)"},
-      {NAMRig::kOversampleLegacy, @"Legacy (Session Rate)"},
-      {NAMRig::kOversampleNone, @"Off / 1× (Bypass)"},
-    };
-    const int curMode = _host ? _host->oversampleMode() : NAMRig::kOversampleTrue8;
-    for (const auto& m : kModes) {
-      NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:m.title
-                                                    action:@selector(selectOversampleMode:)
-                                             keyEquivalent:@""];
-      item.target = self;
-      item.tag = m.mode;
-      item.state = (curMode == m.mode) ? NSControlStateValueOn : NSControlStateValueOff;
-      [menu addItem:item];
-    }
-  }
-
   // 7a. MULTICORE THREAD POOL (LIVE A/B)
   [menu addItem:[NSMenuItem separatorItem]];
   addHeader(@"MULTICORE THREAD POOL (A/B)");
@@ -3251,43 +3208,6 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
   [self appendMulticoreItemsToMenu:menu];
 }
 
-- (void)populatePerformanceMenu:(NSMenu*)menu {
-  [menu removeAllItems];
-  menu.autoenablesItems = NO;
-  struct ModeEntry {
-    int mode;
-    NSString* title;
-    NSString* tip;
-  };
-  const ModeEntry kModes[] = {
-    {NAMRig::kOversampleTrue32, @"True 32× (Ludicrous — 3.072 MHz)", @"32x oversampled neural amp stage (3.072 MHz target domain). Pure overkill."},
-    {NAMRig::kOversampleTrue16, @"True 16× (Extreme — 1.536 MHz)", @"16x oversampled neural amp stage. Roughly double the CPU of True 8x."},
-    {NAMRig::kOversampleTrue8, @"True 8× (Maximum Quality — Default)", @"Highest fidelity. 8x oversampled neural amp stage."},
-    {NAMRig::kOversampleTrue4, @"True 4× (Low Latency / Live)", @"Recommended for 32/64 samples. Great balance of low latency and sound quality."},
-    {NAMRig::kOversampleTrue2, @"True 2× (Ultra-Low CPU)", @"Minimal CPU impact for high sample rates or older hardware."},
-    {NAMRig::kOversampleLegacy, @"Legacy (Session Rate)", @"Dilation scaling without true resampling."},
-    {NAMRig::kOversampleNone, @"Off / 1× (Bypass)", @"No oversampling."},
-  };
-  const int curMode = _host ? _host->oversampleMode() : NAMRig::kOversampleTrue8;
-  for (const auto& m : kModes) {
-    NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:m.title
-                                                  action:@selector(selectOversampleMode:)
-                                           keyEquivalent:@""];
-    item.target = self;
-    item.tag = m.mode;
-    item.toolTip = m.tip;
-    item.state = (curMode == m.mode) ? NSControlStateValueOn : NSControlStateValueOff;
-    [menu addItem:item];
-  }
-  [menu addItem:[NSMenuItem separatorItem]];
-  NSMenuItem* mcHdr = [[NSMenuItem alloc] initWithTitle:@"MULTICORE THREAD POOL (A/B)"
-                                                 action:NULL
-                                          keyEquivalent:@""];
-  mcHdr.enabled = NO;
-  [menu addItem:mcHdr];
-  [self appendMulticoreItemsToMenu:menu];
-}
-
 - (void)populateCalibrationMenu:(NSMenu*)menu {
   [menu removeAllItems];
   menu.autoenablesItems = NO;
@@ -3330,16 +3250,13 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
     const double ms = (sr > 0.0) ? (static_cast<double>(buf) / sr) * 1000.0 : 0.0;
     _audioPopup.toolTip = [NSString stringWithFormat:
         @"Audio I/O & Engine Settings — Input: %s → Output: %s · %.1f kHz · %u samples (%.1f ms). "
-        @"Click to change input/output devices, input/output channels (Stereo Out), sample rate (kHz), buffer size, oversampling mode, or interface input calibration (dBu).",
+        @"Click to change input/output devices, input/output channels (Stereo Out), sample rate (kHz), buffer size, or interface input calibration (dBu).",
         _host ? _host->activeInputDeviceName().c_str() : "Default",
         _host ? _host->activeOutputDeviceName().c_str() : "Default",
         sr / 1000.0, buf, ms];
   }
   if (_appAudioSubmenu) {
     [self populateAudioMenu:_appAudioSubmenu includeTitleItem:NO];
-  }
-  if (_appPerfSubmenu) {
-    [self populatePerformanceMenu:_appPerfSubmenu];
   }
   if (_appCalibrationSubmenu) {
     [self populateCalibrationMenu:_appCalibrationSubmenu];
@@ -3354,8 +3271,6 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
     [self populateAudioMenu:menu includeTitleItem:YES];
   } else if (menu == _appAudioSubmenu) {
     [self populateAudioMenu:menu includeTitleItem:NO];
-  } else if (menu == _appPerfSubmenu) {
-    [self populatePerformanceMenu:menu];
   } else if (menu == _appCalibrationSubmenu) {
     [self populateCalibrationMenu:menu];
   } else if (menu == _mcPillMenu) {
@@ -3437,12 +3352,6 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
     alert.informativeText = err;
     [alert runModal];
   }
-  [self refreshAudioMenusAndTitle];
-}
-
-- (void)selectOversampleMode:(NSMenuItem*)sender {
-  if (!_host) return;
-  _host->setOversampleMode(static_cast<int>(sender.tag));
   [self refreshAudioMenusAndTitle];
 }
 
@@ -3570,14 +3479,6 @@ extern void openAICopilotInActiveRig();
   _appAudioSubmenu.delegate = self;
   audioMenuItem.submenu = _appAudioSubmenu;
   [appMenu addItem:audioMenuItem];
-
-  NSMenuItem* perfMenuItem = [[NSMenuItem alloc] initWithTitle:@"Performance Mode (Oversampling)"
-                                                        action:NULL
-                                                 keyEquivalent:@""];
-  _appPerfSubmenu = [[NSMenu alloc] initWithTitle:@"Performance Mode (Oversampling)"];
-  _appPerfSubmenu.delegate = self;
-  perfMenuItem.submenu = _appPerfSubmenu;
-  [appMenu addItem:perfMenuItem];
 
   NSMenuItem* calMenuItem = [[NSMenuItem alloc] initWithTitle:@"Interface Input Calibration (dBu)"
                                                        action:NULL

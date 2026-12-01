@@ -307,7 +307,7 @@ NSString* formatSingleReport(const SingleProfileReport& rep) {
     [s appendString:@"COMPONENT BREAKDOWN & WHAT-IF OPTIMIZATIONS (at 64 samples):\n"];
     [s appendString:@"--------------------------------------------------------------------------------\n"];
     [s appendFormat:@"  • Stereo Reverb / Delay FX:    %5.1f µs (%4.1f%% of callback)\n", fxCost, fxPct];
-    [s appendFormat:@"  • Performance Mode True 4×:   Saves %5.1f µs (-%4.1f%% total CPU)\n", lowerSave, lowerPct];
+    [s appendFormat:@"  • Pedal & Amp True 4×:        Saves %5.1f µs (-%4.1f%% total CPU)\n", lowerSave, lowerPct];
     [s appendString:@"--------------------------------------------------------------------------------\n\n"];
   }
 
@@ -320,8 +320,8 @@ NSString* formatSingleReport(const SingleProfileReport& rep) {
     } else if (b32.multicorePct <= 100.0) {
       [s appendFormat:@"  ✓ Playable at 32 samples (%.1f%% budget used). Consider True 4x for extra margin.\n", b32.multicorePct];
     } else {
-      [s appendString:@"  ⚠️ Warning: 32-sample buffer exceeds time budget! Select 'Performance Mode -> True 4x'\n"
-                       "     or use a 64-sample buffer to prevent audio dropouts.\n"];
+      [s appendString:@"  ⚠️ Warning: 32-sample buffer exceeds time budget! Select 'True 4x' on the Pedal/Amp\n"
+                       "     stage card or use a 64-sample buffer to prevent audio dropouts.\n"];
     }
     if (b32.serialPct > 100.0) {
       [s appendString:@"  • Multicore acceleration is actively preventing buffer dropouts on this preset.\n"];
@@ -495,8 +495,8 @@ void showReportWindow(NSString* reportText, NSString* title) {
     [s appendString:@"--------------------------------------------------------------------------------\n\n"];
     [s appendString:@"KEY TAKEAWAYS:\n"];
     [s appendString:@"  • Presets with <75% CPU load at 32 samples run reliably with low latency.\n"];
-    [s appendString:@"  • Presets exceeding 75% at 32 samples benefit immediately from choosing:\n"];
-    [s appendString:@"    Performance Mode -> True 4x (Low Latency / Live) from the Axe FX menu.\n"];
+    [s appendString:@"  • Presets exceeding 75% at 32 samples benefit immediately from selecting\n"];
+    [s appendString:@"    True 4x oversampling on the Pedal and Amp stage cards.\n"];
     [s appendString:@"================================================================================\n"];
 
     showReportWindow(s, @"Axe FX — All Presets Performance Benchmark");
