@@ -3464,13 +3464,6 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
 }
 
 extern void openAICopilotInActiveRig();
-extern void toggleAmpOversampleABInActiveRig();
-
-- (void)toggleAmpOversampleABAction:(id)sender {
-  (void)sender;
-  toggleAmpOversampleABInActiveRig();
-  [self refreshAudioMenusAndTitle];
-}
 
 - (void)profileActivePresetAction:(id)sender {
   (void)sender;
@@ -3595,13 +3588,6 @@ extern void toggleAmpOversampleABInActiveRig();
   [appMenu addItem:calMenuItem];
 
   [appMenu addItem:[NSMenuItem separatorItem]];
-
-  NSMenuItem* ampOsAbItem = [[NSMenuItem alloc] initWithTitle:@"A/B Toggle Amp Oversampling"
-                                                       action:@selector(toggleAmpOversampleABAction:)
-                                                keyEquivalent:@"o"];
-  ampOsAbItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
-  ampOsAbItem.target = self;
-  [appMenu addItem:ampOsAbItem];
 
   NSMenuItem* mcToggleItem = [[NSMenuItem alloc] initWithTitle:@"Toggle Multicore Pool (Wide / Legacy)"
                                                         action:@selector(toggleMulticorePoolAction:)

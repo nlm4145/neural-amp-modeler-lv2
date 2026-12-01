@@ -803,7 +803,7 @@ static double copilotParseClock(NSString* text) {
 
   if ([menu.identifier isEqualToString:@"amp_os_ab_menu"]) {
     menu.autoenablesItems = NO;
-    NSMenuItem* hdr = [[NSMenuItem alloc] initWithTitle:@"A/B Alternate Rate (Click or ⌥⌘O)"
+    NSMenuItem* hdr = [[NSMenuItem alloc] initWithTitle:@"A/B Alternate Rate"
                                                  action:NULL
                                           keyEquivalent:@""];
     hdr.enabled = NO;
@@ -5107,13 +5107,6 @@ void openAICopilotInActiveRig() {
   }
 }
 
-void toggleAmpOversampleABInActiveRig() {
-  RigUIState* state = RigUIState::activeState();
-  if (state && state->uiController && [state->uiController respondsToSelector:@selector(ampOversampleABClicked:)]) {
-    [state->uiController performSelector:@selector(ampOversampleABClicked:) withObject:state->ampOsAbBtn];
-  }
-}
-
 // Mode selector buttons are built inline in addToneBrowser with per-button
 // state tracking; no extra helper needed.
 
@@ -8052,7 +8045,7 @@ LV2UI_Handle instantiate(const LV2UI_Descriptor*,
         state->stageOsPopup[(size_t)i] = so;
         if (i == 1) {
           // Instant Amp oversampling A/B toggle (flips between active and alternate rate;
-          // right-click picks the alternate rate, shortcut ⌥⌘O in standalone).
+          // right-click picks the alternate rate).
           RigButton* abBtn = rigButton(header, @"⇄ 32x", state->uiController,
                                        @selector(ampOversampleABClicked:), NSZeroRect);
           abBtn.buttonType = NSButtonTypeToggle;

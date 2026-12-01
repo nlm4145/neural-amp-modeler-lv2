@@ -421,7 +421,7 @@ struct RigUIState {
         : NSControlStateValueOff;
     ampOsAbBtn.toolTip = [NSString stringWithFormat:
         @"Amp Oversampling A/B Toggle — Active: %@ · Alternate: %@. "
-        @"Click (or press ⌥⌘O) to flip between them. Right-click to choose a different alternate rate.",
+        @"Click to flip between them. Right-click to choose a different alternate rate.",
         oversampleFullLabel(ampOsCurrentMode),
         oversampleFullLabel(ampOsAltMode)];
     ampOsAbBtn.needsDisplay = YES;
