@@ -2868,13 +2868,9 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
   NSView* _pluginHostView;
   NSPopUpButton* _audioPopup;
   NSMenu* _mcPillMenu;
-  NSMenu* _appMenu;
   NSMenu* _appAudioSubmenu;
   NSMenu* _appPerfSubmenu;
   NSMenu* _appCalibrationSubmenu;
-  NSMenu* _appUpgradesSubmenu;
-  NSMenuItem* _appUpgradesToggleItem;
-  uint32_t _lastNonZeroUpgradesMask;
   StandaloneAnimatedAmpView* _dockAmpView;
   std::unique_ptr<StandaloneHost> _host;
 }
@@ -3177,11 +3173,6 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
     }
   }
 
-  // 7c. DSP SOUND UPGRADES (A/B)
-  [menu addItem:[NSMenuItem separatorItem]];
-  addHeader(@"DSP SOUND UPGRADES (A/B)");
-  [self appendDspUpgradeItemsToMenu:menu];
-
   // 8. PROFILER
   [menu addItem:[NSMenuItem separatorItem]];
   addHeader(@"DSP PERFORMANCE PROFILER");
@@ -3330,86 +3321,6 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
   }
 }
 
-- (void)appendDspUpgradeItemsToMenu:(NSMenu*)menu {
-  using namespace NAMRig::EngineMode;
-  const uint32_t curMask = requestedUpgradesMask();
-
-  NSMenuItem* allOnItem = [[NSMenuItem alloc] initWithTitle:@"Enable All DSP Upgrades (Recommended)"
-                                                     action:@selector(enableAllDspUpgradesAction:)
-                                              keyEquivalent:@""];
-  allOnItem.target = self;
-  allOnItem.state = (curMask == kUpgradeAll) ? NSControlStateValueOn : NSControlStateValueOff;
-  allOnItem.toolTip = @"Enable all four DSP sound-quality upgrades.";
-  [menu addItem:allOnItem];
-
-  NSMenuItem* allOffItem = [[NSMenuItem alloc] initWithTitle:@"Bypass All (Legacy Reference)"
-                                                      action:@selector(bypassAllDspUpgradesAction:)
-                                               keyEquivalent:@""];
-  allOffItem.target = self;
-  allOffItem.state = (curMask == 0u) ? NSControlStateValueOn : NSControlStateValueOff;
-  allOffItem.toolTip = @"Switch all four DSP upgrades back to the original legacy implementation for A/B comparison.";
-  [menu addItem:allOffItem];
-
-  [menu addItem:[NSMenuItem separatorItem]];
-
-  struct UpgradeEntry {
-    uint32_t flag;
-    NSString* title;
-    NSString* tooltip;
-  };
-  const UpgradeEntry kEntries[] = {
-    {kUpgradeSpaceReverbAndRoom,
-     @"1. Quad-LFO Reverb & True-Stereo Room",
-     @"Decorrelated dual-rate quadrature LFOs across all four tank allpasses (32-tap Kaiser reads), 120 Hz/55 Hz TPT low-cuts, and independent 10-tap/ch true-stereo Room."},
-    {kUpgradeCompressors,
-     @"2. Ripple-Free dB Compressors",
-     @"Two-stage crest-bridging detector cutting 55–110 Hz bass envelope ripple, dB-domain ballistics, and click-free 10 ms pre-amp compressor bypass."},
-    {kUpgradeAnalogStages,
-     @"3. Analog Stage ADAA, TPT & Pocket Tightener",
-     @"2x midpoint ADAA on Overdrive diodes & Transformer iron flux, ADAA Class-AB crossover, pre-warped TPT filters, and palm-mute decay / mute-stop pocket tightening."},
-    {kUpgradeCabMasterAndDither,
-     @"4. Body-Weighted Cab Align, True-Peak & Dither",
-     @"Zero-phase guitar-body (75 Hz–3.8 kHz) dual-cab alignment, -0.15 dBFS 4x causal Lagrange true-peak headroom guard, and 24-bit TPDF WAV dithering."},
-  };
-  for (const auto& entry : kEntries) {
-    NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:entry.title
-                                                  action:@selector(toggleSingleDspUpgradeAction:)
-                                           keyEquivalent:@""];
-    item.target = self;
-    item.tag = static_cast<NSInteger>(entry.flag);
-    item.toolTip = entry.tooltip;
-    item.state = ((curMask & entry.flag) != 0u)
-                     ? NSControlStateValueOn
-                     : NSControlStateValueOff;
-    [menu addItem:item];
-  }
-}
-
-- (void)populateUpgradesMenu:(NSMenu*)menu {
-  [menu removeAllItems];
-  menu.autoenablesItems = NO;
-  [self appendDspUpgradeItemsToMenu:menu];
-}
-
-- (void)updateUpgradesToggleMenuItem {
-  if (!_appUpgradesToggleItem) return;
-  const uint32_t curMask = NAMRig::EngineMode::requestedUpgradesMask();
-  const BOOL anyOn = (curMask != 0u);
-  _appUpgradesToggleItem.state = anyOn ? NSControlStateValueOn : NSControlStateValueOff;
-  if (curMask == NAMRig::EngineMode::kUpgradeAll) {
-    _appUpgradesToggleItem.title = @"A/B Toggle DSP Sound Upgrades (All On)";
-  } else if (curMask == 0u) {
-    _appUpgradesToggleItem.title = @"A/B Toggle DSP Sound Upgrades (Legacy)";
-  } else {
-    unsigned activeCount = 0;
-    for (unsigned bit = 0; bit < 4; ++bit) {
-      if ((curMask & (1u << bit)) != 0u) ++activeCount;
-    }
-    _appUpgradesToggleItem.title = [NSString stringWithFormat:
-        @"A/B Toggle DSP Sound Upgrades (%u/4 On)", activeCount];
-  }
-}
-
 - (void)refreshAudioMenusAndTitle {
   if (_audioPopup) {
     [self populateAudioMenu:_audioPopup.menu includeTitleItem:YES];
@@ -3433,19 +3344,13 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
   if (_appCalibrationSubmenu) {
     [self populateCalibrationMenu:_appCalibrationSubmenu];
   }
-  if (_appUpgradesSubmenu) {
-    [self populateUpgradesMenu:_appUpgradesSubmenu];
-  }
-  [self updateUpgradesToggleMenuItem];
   if (_host) {
     _host->updateMulticoreDisplay();
   }
 }
 
 - (void)menuNeedsUpdate:(NSMenu*)menu {
-  if (menu == _appMenu) {
-    [self updateUpgradesToggleMenuItem];
-  } else if (menu == _audioPopup.menu) {
+  if (menu == _audioPopup.menu) {
     [self populateAudioMenu:menu includeTitleItem:YES];
   } else if (menu == _appAudioSubmenu) {
     [self populateAudioMenu:menu includeTitleItem:NO];
@@ -3453,54 +3358,8 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
     [self populatePerformanceMenu:menu];
   } else if (menu == _appCalibrationSubmenu) {
     [self populateCalibrationMenu:menu];
-  } else if (menu == _appUpgradesSubmenu) {
-    [self populateUpgradesMenu:menu];
   } else if (menu == _mcPillMenu) {
     [self populateMulticoreMenu:menu];
-  }
-}
-
-- (void)applyRequestedUpgradesMask:(uint32_t)mask {
-  const uint32_t clamped = mask & NAMRig::EngineMode::kUpgradeAll;
-  if (clamped != 0u) {
-    _lastNonZeroUpgradesMask = clamped;
-    [[NSUserDefaults standardUserDefaults] setInteger:static_cast<NSInteger>(clamped)
-                                               forKey:@"AxeFXDspUpgradesLastActiveMaskV2"];
-  }
-  NAMRig::EngineMode::requestUpgradesMask(clamped);
-  [[NSUserDefaults standardUserDefaults] setInteger:static_cast<NSInteger>(clamped)
-                                             forKey:@"AxeFXDspUpgradesMaskV2"];
-  [self refreshAudioMenusAndTitle];
-}
-
-- (void)enableAllDspUpgradesAction:(id)sender {
-  (void)sender;
-  [self applyRequestedUpgradesMask:NAMRig::EngineMode::kUpgradeAll];
-}
-
-- (void)bypassAllDspUpgradesAction:(id)sender {
-  (void)sender;
-  [self applyRequestedUpgradesMask:0u];
-}
-
-- (void)toggleSingleDspUpgradeAction:(NSMenuItem*)sender {
-  const uint32_t flag = static_cast<uint32_t>(sender.tag) & NAMRig::EngineMode::kUpgradeAll;
-  if (flag == 0u) return;
-  const uint32_t cur = NAMRig::EngineMode::requestedUpgradesMask();
-  [self applyRequestedUpgradesMask:(cur ^ flag)];
-}
-
-- (void)toggleAllDspUpgradesABAction:(id)sender {
-  (void)sender;
-  const uint32_t cur = NAMRig::EngineMode::requestedUpgradesMask();
-  if (cur != 0u) {
-    _lastNonZeroUpgradesMask = cur;
-    [self applyRequestedUpgradesMask:0u];
-  } else {
-    const uint32_t restore = (_lastNonZeroUpgradesMask & NAMRig::EngineMode::kUpgradeAll) != 0u
-        ? (_lastNonZeroUpgradesMask & NAMRig::EngineMode::kUpgradeAll)
-        : NAMRig::EngineMode::kUpgradeAll;
-    [self applyRequestedUpgradesMask:restore];
   }
 }
 
@@ -3710,9 +3569,6 @@ extern void toggleAmpOversampleABInActiveRig();
   NSMenuItem* appItem = [[NSMenuItem alloc] init];
   [menu addItem:appItem];
   NSMenu* appMenu = [[NSMenu alloc] initWithTitle:@"Axe FX"];
-  appMenu.autoenablesItems = NO;
-  appMenu.delegate = self;
-  _appMenu = appMenu;
 
   NSMenuItem* audioMenuItem = [[NSMenuItem alloc] initWithTitle:@"Audio I/O & Device Setup"
                                                          action:NULL
@@ -3738,14 +3594,6 @@ extern void toggleAmpOversampleABInActiveRig();
   calMenuItem.submenu = _appCalibrationSubmenu;
   [appMenu addItem:calMenuItem];
 
-  NSMenuItem* upgradesMenuItem = [[NSMenuItem alloc] initWithTitle:@"DSP Sound Upgrades (A/B)"
-                                                            action:NULL
-                                                     keyEquivalent:@""];
-  _appUpgradesSubmenu = [[NSMenu alloc] initWithTitle:@"DSP Sound Upgrades (A/B)"];
-  _appUpgradesSubmenu.delegate = self;
-  upgradesMenuItem.submenu = _appUpgradesSubmenu;
-  [appMenu addItem:upgradesMenuItem];
-
   [appMenu addItem:[NSMenuItem separatorItem]];
 
   NSMenuItem* ampOsAbItem = [[NSMenuItem alloc] initWithTitle:@"A/B Toggle Amp Oversampling"
@@ -3754,14 +3602,6 @@ extern void toggleAmpOversampleABInActiveRig();
   ampOsAbItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
   ampOsAbItem.target = self;
   [appMenu addItem:ampOsAbItem];
-
-  _appUpgradesToggleItem = [[NSMenuItem alloc] initWithTitle:@"A/B Toggle DSP Sound Upgrades (All On)"
-                                                      action:@selector(toggleAllDspUpgradesABAction:)
-                                               keyEquivalent:@"e"];
-  _appUpgradesToggleItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
-  _appUpgradesToggleItem.target = self;
-  _appUpgradesToggleItem.toolTip = @"Click-safely A/B toggle DSP Sound Upgrades vs Legacy Reference (⌥⌘E).";
-  [appMenu addItem:_appUpgradesToggleItem];
 
   NSMenuItem* mcToggleItem = [[NSMenuItem alloc] initWithTitle:@"Toggle Multicore Pool (Wide / Legacy)"
                                                         action:@selector(toggleMulticorePoolAction:)
@@ -4069,6 +3909,7 @@ extern void toggleAmpOversampleABInActiveRig();
 
   // Restore saved audio interface input headroom calibration (dBu) before
   // starting the host so initial audio callbacks use the calibrated headroom.
+  // All DSP sound-quality upgrades remain unconditionally enabled.
   {
     NSUserDefaults* defs = [NSUserDefaults standardUserDefaults];
     NSNumber* savedCal = [defs objectForKey:@"AxeFXInputCalibrationDbu"];
@@ -4077,20 +3918,9 @@ extern void toggleAmpOversampleABInActiveRig();
         : NAMRig::EngineMode::kDefaultInputCalibrationDbu;
     NAMRig::EngineMode::setInputCalibrationDbu(initialCal);
 
-    NSNumber* savedLastMask = [defs objectForKey:@"AxeFXDspUpgradesLastActiveMaskV2"];
-    _lastNonZeroUpgradesMask = savedLastMask
-        ? (static_cast<uint32_t>([savedLastMask unsignedIntValue]) & NAMRig::EngineMode::kUpgradeAll)
-        : NAMRig::EngineMode::kDefaultUpgradesMask;
-    if (_lastNonZeroUpgradesMask == 0u) {
-      _lastNonZeroUpgradesMask = NAMRig::EngineMode::kDefaultUpgradesMask;
-    }
-
-    NSNumber* savedUpgrades = [defs objectForKey:@"AxeFXDspUpgradesMaskV2"];
-    const uint32_t initialMask = savedUpgrades
-        ? (static_cast<uint32_t>([savedUpgrades unsignedIntValue]) & NAMRig::EngineMode::kUpgradeAll)
-        : NAMRig::EngineMode::kDefaultUpgradesMask;
-    NAMRig::EngineMode::setUpgradesMask(initialMask);
-    [self updateUpgradesToggleMenuItem];
+    [defs removeObjectForKey:@"AxeFXDspUpgradesLastActiveMaskV2"];
+    [defs removeObjectForKey:@"AxeFXDspUpgradesMaskV2"];
+    NAMRig::EngineMode::setUpgradesMask(NAMRig::EngineMode::kUpgradeAll);
   }
 
   _host = std::make_unique<StandaloneHost>();
