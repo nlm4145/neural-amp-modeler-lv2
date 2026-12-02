@@ -15,8 +15,8 @@ inline constexpr int kDefaultBeats = 4;
 inline constexpr int kMinSubdivision = 1;
 inline constexpr int kMaxSubdivision = 4;
 inline constexpr int kDefaultSubdivision = 1;
-inline constexpr float kMaxGain = 0.5012f; // -6 dBFS
-inline constexpr float kDefaultGain = 0.1258925f; // -18 dBFS
+inline constexpr float kMaxGain = 2.0f; // +6 dB
+inline constexpr float kDefaultGain = 0.2511886f; // -12 dB
 
 // Real-time-safe, zero-allocation click generator and sample-accurate clock.
 class Engine {
@@ -41,6 +41,8 @@ class Engine {
   void setEnabled(bool on) {
     if (on && !enabled_) {
       enabled_ = true;
+      // Snap gain when starting from silence so beat 1 hits at full configured level.
+      if (!clickActive_) smoothGain_ = targetGain_;
       // Trigger beat 1 immediately on the first sample after starting.
       sampleCounter_ = 0.0;
       currentBeat_ = 0;
@@ -129,7 +131,14 @@ class Engine {
         clickAttack_ = std::min(1.0f, clickAttack_ + attackStep);
         // Woodblock-like click: fundamental + subtle 2nd harmonic for clarity through guitar.
         const float wave = (float)(std::sin(clickPhase_) + 0.25 * std::sin(2.0 * clickPhase_));
-        const float sample = smoothGain_ * clickAmp_ * clickAttack_ * clickEnv_ * wave;
+        const float raw = smoothGain_ * clickAmp_ * clickAttack_ * clickEnv_ * wave;
+        // Smooth C1 soft-knee limiter above 0.8 so hot click levels stay punchy without clipping.
+        float sample = raw;
+        const float mag = std::abs(raw);
+        if (mag > 0.8f) {
+          const float over = (mag - 0.8f) / 0.2f;
+          sample = std::copysign(0.8f + 0.2f * std::tanh(over), raw);
+        }
         outL[i] += sample;
         outR[i] += sample;
 
@@ -160,16 +169,16 @@ class Engine {
     clickAttack_ = 0.0f;
     if (isAccent) {
       clickFreq_ = 1567.98; // G6
-      clickAmp_ = 0.80f;
-      clickDecayCoeff_ = (float)std::exp(-1.0 / (sr * 0.018));
+      clickAmp_ = 0.95f;
+      clickDecayCoeff_ = (float)std::exp(-1.0 / (sr * 0.020));
     } else if (isMainBeat) {
       clickFreq_ = 1046.50; // C6
-      clickAmp_ = 0.58f;
-      clickDecayCoeff_ = (float)std::exp(-1.0 / (sr * 0.014));
+      clickAmp_ = 0.72f;
+      clickDecayCoeff_ = (float)std::exp(-1.0 / (sr * 0.016));
     } else {
       clickFreq_ = 783.99; // G5
-      clickAmp_ = 0.34f;
-      clickDecayCoeff_ = (float)std::exp(-1.0 / (sr * 0.010));
+      clickAmp_ = 0.45f;
+      clickDecayCoeff_ = (float)std::exp(-1.0 / (sr * 0.011));
     }
   }
 

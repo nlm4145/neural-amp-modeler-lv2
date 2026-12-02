@@ -196,7 +196,7 @@ void drawText(NSString* text, NSRect rect, NSColor* color, CGFloat size = 10) {
   _state=state; _alive=state->isAlive; _livePitch=-1; _level=-120; _lastLiveAt=-100;
   _toneDb=-30; _currentName=@"6-string Standard"; _userTunings=[NSMutableDictionary dictionary]; _stringButtons=[NSMutableArray array];
   _metronomeBpm=NAMRig::Metronome::kDefaultBpm; _metronomeBeats=NAMRig::Metronome::kDefaultBeats;
-  _metronomeSub=NAMRig::Metronome::kDefaultSubdivision; _metronomeAccentOn=YES; _metronomeDb=-18; _metronomeCurrentBeat=-1;
+  _metronomeSub=NAMRig::Metronome::kDefaultSubdivision; _metronomeAccentOn=YES; _metronomeDb=-12; _metronomeCurrentBeat=-1;
   NSDictionary* saved=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"AxeFXTunerTools"];
   if ([saved isKindOfClass:NSDictionary.class]) {
     double reference=[saved[@"reference"] doubleValue]; if (reference>=400 && reference<=480) _model.reference=reference;
@@ -205,7 +205,7 @@ void drawText(NSString* text, NSRect rect, NSColor* color, CGFloat size = 10) {
     if ([saved[@"metronomeBeats"] respondsToSelector:@selector(intValue)]) _metronomeBeats=std::clamp([saved[@"metronomeBeats"] intValue],NAMRig::Metronome::kMinBeats,NAMRig::Metronome::kMaxBeats);
     if ([saved[@"metronomeSubdivision"] respondsToSelector:@selector(intValue)]) _metronomeSub=std::clamp([saved[@"metronomeSubdivision"] intValue],NAMRig::Metronome::kMinSubdivision,NAMRig::Metronome::kMaxSubdivision);
     if ([saved[@"metronomeAccent"] respondsToSelector:@selector(boolValue)]) _metronomeAccentOn=[saved[@"metronomeAccent"] boolValue];
-    if ([saved[@"metronomeDb"] respondsToSelector:@selector(doubleValue)]) _metronomeDb=std::clamp([saved[@"metronomeDb"] doubleValue],-40.0,-6.0);
+    if ([saved[@"metronomeDb"] respondsToSelector:@selector(doubleValue)]) _metronomeDb=std::clamp([saved[@"metronomeDb"] doubleValue],-40.0,6.0);
     if ([saved[@"tunings"] isKindOfClass:NSDictionary.class]) {
       for (NSString* name in saved[@"tunings"]) {
         id values=saved[@"tunings"][name]; if (![values isKindOfClass:NSArray.class] || [values count]<1 || [values count]>12) continue;
@@ -283,8 +283,8 @@ void drawText(NSString* text, NSRect rect, NSColor* color, CGFloat size = 10) {
   _metronomeSubPopup=[[NSPopUpButton alloc] initWithFrame:top(metronome,206,186,172,28)];[_metronomeSubPopup addItemsWithTitles:@[@"Quarter (1×)",@"Eighth (2×)",@"Triplet (3×)",@"Sixteenth (4×)"]];_metronomeSubPopup.target=self;_metronomeSubPopup.action=@selector(metronomeSubChanged:);[metronome addSubview:_metronomeSubPopup];
   _metronomeAccent=button(metronome,@"Accent beat 1",self,@selector(metronomeAccentToggled:),22,226,156,34);_metronomeAccent.buttonType=NSButtonTypeToggle;_metronomeAccent.check=YES;
   _metronomeToggle=button(metronome,@"Start metronome",self,@selector(metronomeToggled:),188,226,190,34);_metronomeToggle.buttonType=NSButtonTypeToggle;
-  _metronomeCaption=label(metronome,@"Click level: −18 dBFS",22,276,356,20,12);
-  _metronomeLevel=[[NSSlider alloc] initWithFrame:top(metronome,22,300,356,24)];_metronomeLevel.minValue=-40;_metronomeLevel.maxValue=-6;_metronomeLevel.doubleValue=_metronomeDb;_metronomeLevel.continuous=YES;_metronomeLevel.target=self;_metronomeLevel.action=@selector(metronomeLevelChanged:);[metronome addSubview:_metronomeLevel];
+  _metronomeCaption=label(metronome,@"Click level: -12 dB",22,276,356,20,12);
+  _metronomeLevel=[[NSSlider alloc] initWithFrame:top(metronome,22,300,356,24)];_metronomeLevel.minValue=-40;_metronomeLevel.maxValue=6;_metronomeLevel.doubleValue=_metronomeDb;_metronomeLevel.continuous=YES;_metronomeLevel.target=self;_metronomeLevel.action=@selector(metronomeLevelChanged:);[metronome addSubview:_metronomeLevel];
   NSTextField* metHelp=label(metronome,@"Sample-accurate click in the audio engine. Stays audible when you leave the tuner to play.",22,338,356,56,11);
   metHelp.textColor=rigDimText(); metHelp.maximumNumberOfLines=3; metHelp.lineBreakMode=NSLineBreakByWordWrapping;
 
@@ -398,7 +398,7 @@ void drawText(NSString* text, NSRect rect, NSColor* color, CGFloat size = 10) {
   _metronomeToggle.state=_metronomeOn?NSControlStateValueOn:NSControlStateValueOff;
   _metronomeToggle.primary=_metronomeOn;
   _metronomeToggle.title=_metronomeOn?@"Stop metronome":@"Start metronome";
-  _metronomeCaption.stringValue=[NSString stringWithFormat:@"Click level: %.0f dBFS",_metronomeDb];
+  _metronomeCaption.stringValue=[NSString stringWithFormat:@"Click level: %+.0f dB",_metronomeDb];
   _metronomeLevel.doubleValue=_metronomeDb;
   [_metronomeBeatBar setBeats:_metronomeBeats current:_metronomeOn?_metronomeCurrentBeat:-1 accent:_metronomeAccentOn active:_metronomeOn];
 }
@@ -583,7 +583,7 @@ void drawText(NSString* text, NSRect rect, NSColor* color, CGFloat size = 10) {
   [self render];
 }
 - (void)metronomeLevelChanged:(NSSlider*)sender {
-  _metronomeDb = std::clamp(sender.doubleValue, -40.0, -6.0);
+  _metronomeDb = std::clamp(sender.doubleValue, -40.0, 6.0);
   [self savePreferences];
   if ([self validState]) _state->sendTunerProperty(_state->metronomeGainURID, (float)std::pow(10.0, _metronomeDb / 20.0));
   [self render];
