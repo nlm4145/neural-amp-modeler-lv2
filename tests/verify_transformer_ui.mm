@@ -997,6 +997,38 @@ static void verifyTunerTools(Runtime& runtime, Host& host) {
   CHECK(near(host.patches.back().second,0));
   state->selectTab(0);
   [toneTarget selectItemAtIndex:0]; action(toneTarget);
+
+  // Metronome UI controls & LV2 patch messages
+  NSTextField* bpmField = [panel valueForKey:@"metronomeBpmField"];
+  bpmField.stringValue = @"142 bpm"; action(bpmField);
+  CHECK(near(bpmField.doubleValue, 142));
+  bpmField.stringValue = @"999"; action(bpmField);
+  CHECK(near(bpmField.doubleValue, 142));
+  NSPopUpButton* meterPop = [panel valueForKey:@"metronomeMeter"];
+  [meterPop selectItemWithTitle:@"3/4"]; action(meterPop);
+  CHECK(host.patches.back().first == state->metronomeBeatsURID && near(host.patches.back().second, 3));
+  NSPopUpButton* subPop = [panel valueForKey:@"metronomeSubPopup"];
+  [subPop selectItemAtIndex:1]; action(subPop);
+  CHECK(host.patches.back().first == state->metronomeSubdivisionURID && near(host.patches.back().second, 2));
+  RigButton* metToggle = [panel valueForKey:@"metronomeToggle"];
+  host.patches.clear(); action(metToggle);
+  CHECK(!host.patches.empty() && host.patches.back().first == state->metronomeEnableURID && near(host.patches.back().second, 1));
+  CHECK([metToggle.title containsString:@"Stop"]);
+  [panel acceptMetronomeBeat:1];
+  // Leaving tuner keeps metronome running (unlike reference tone).
+  host.patches.clear();
+  [state->workspace selectStage:2];
+  bool stoppedOnLeave = false;
+  for (const auto& p : host.patches) {
+    if (p.first == state->metronomeEnableURID && near(p.second, 0)) stoppedOnLeave = true;
+  }
+  CHECK(!stoppedOnLeave);
+  [state->workspace selectModule:@"tuner"];
+  action(metToggle);
+  CHECK(!host.patches.empty() && host.patches.back().first == state->metronomeEnableURID && near(host.patches.back().second, 0));
+  [meterPop selectItemWithTitle:@"4/4"]; action(meterPop);
+  [subPop selectItemAtIndex:0]; action(subPop);
+  bpmField.stringValue = @"120"; action(bpmField);
   [state->workspace selectStage:2];
 }
 

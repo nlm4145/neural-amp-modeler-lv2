@@ -34,6 +34,7 @@
 #include "overdrive.h"
 #include "pin_eq.h"
 #include "tuner_protocol.h"
+#include "metronome.h"
 #include "space_fx.h"
 #include "speaker_dynamics.h"
 #include "rack_controls.h"
@@ -400,6 +401,7 @@ private:
     LV2_URID tunerNote;
     LV2_URID tunerCents;
     LV2_URID tunerLive, tunerConfidence, tunerLevel, tunerTone, tunerToneGain;
+    LV2_URID metronomeEnable, metronomeBpm, metronomeBeats, metronomeSubdivision, metronomeAccent, metronomeGain, metronomeBeat;
     LV2_URID inputDb;
     LV2_URID preAmpDb;
     LV2_URID postAmpDb;
@@ -562,6 +564,7 @@ private:
   double tunerTonePhase = 0.0;
   float tunerToneHz = 440.0f, tunerToneTargetGain = 0.0316228f, tunerToneGain = 0.0f;
   uint32_t tunerToneSamplesLeft = 0;
+  NAMRig::Metronome::Engine metronome;
 
   // Input level meter: raw input peak (dBFS) with fast-attack / ~20 dB/s
   // release ballistics; published to the UI change-gated (>=0.5 dB drift).

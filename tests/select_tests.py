@@ -225,6 +225,7 @@ HARNESS_SPECS: Tuple[HarnessSpec, ...] = (
             "src/nam_rig_plugin.h",
             "src/tuner_protocol.h",
             "src/tuner_tools.h",
+            "src/metronome.h",
         ),
     ),
     HarnessSpec(
@@ -237,6 +238,7 @@ HARNESS_SPECS: Tuple[HarnessSpec, ...] = (
             "src/nam_rig_plugin.h",
             "src/tuner_protocol.h",
             "src/tuner_tools.h",
+            "src/metronome.h",
         ),
     ),
     HarnessSpec(

@@ -7442,6 +7442,13 @@ LV2UI_Handle instantiate(const LV2UI_Descriptor*,
     state->tunerLevelURID = map->map(map->handle, NAMRig::Tuning::kLevelUri);
     state->tunerToneURID = map->map(map->handle, NAMRig::Tuning::kToneUri);
     state->tunerToneGainURID = map->map(map->handle, NAMRig::Tuning::kToneGainUri);
+    state->metronomeEnableURID = map->map(map->handle, NAMRig::Tuning::kMetronomeEnableUri);
+    state->metronomeBpmURID = map->map(map->handle, NAMRig::Tuning::kMetronomeBpmUri);
+    state->metronomeBeatsURID = map->map(map->handle, NAMRig::Tuning::kMetronomeBeatsUri);
+    state->metronomeSubdivisionURID = map->map(map->handle, NAMRig::Tuning::kMetronomeSubdivisionUri);
+    state->metronomeAccentURID = map->map(map->handle, NAMRig::Tuning::kMetronomeAccentUri);
+    state->metronomeGainURID = map->map(map->handle, NAMRig::Tuning::kMetronomeGainUri);
+    state->metronomeBeatURID = map->map(map->handle, NAMRig::Tuning::kMetronomeBeatUri);
     state->inputDbURID = map->map(map->handle, NAM_RIG_INPUT_DB_URI);
     state->preAmpDbURID = map->map(map->handle, NAM_RIG_PRE_AMP_DB_URI);
     state->postAmpDbURID = map->map(map->handle, NAM_RIG_POST_AMP_DB_URI);
@@ -8427,6 +8434,15 @@ void portEvent(LV2UI_Handle handle,
     dispatch_async(dispatch_get_main_queue(), ^{
       if (!alive || !*alive) return;
       [state->tunerWorkspace acceptTunerMetric:metric value:v];
+    });
+    return;
+  }
+  if (propertyId == state->metronomeBeatURID) {
+    const int beat = (int)std::lround(v);
+    auto alive = state->isAlive;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (!alive || !*alive) return;
+      [state->tunerWorkspace acceptMetronomeBeat:beat];
     });
     return;
   }

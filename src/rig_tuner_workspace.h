@@ -4,6 +4,7 @@ struct RigUIState;
 @protocol NAMRigTunerDisplay <NSObject>
 - (void)updateLegacyNote:(float)note cents:(float)cents;
 - (void)acceptTunerMetric:(NSUInteger)metric value:(float)value;
+- (void)acceptMetronomeBeat:(int)beat;
 - (void)setTunerActive:(BOOL)active;
 - (void)shutdown;
 @end

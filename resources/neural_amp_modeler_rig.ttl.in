@@ -29,6 +29,18 @@
  a lv2:Parameter ; rdfs:label "Tuner Reference Tone Hz (0 stops)" ; rdfs:range atom:Float .
 <@NAM_RIG_LV2_ID@-tuner-reference-gain>
  a lv2:Parameter ; rdfs:label "Tuner Reference Tone Gain" ; rdfs:range atom:Float .
+<@NAM_RIG_LV2_ID@-metronome-enable>
+ a lv2:Parameter ; rdfs:label "Metronome Enable" ; rdfs:range atom:Float .
+<@NAM_RIG_LV2_ID@-metronome-bpm>
+ a lv2:Parameter ; rdfs:label "Metronome BPM" ; rdfs:range atom:Float .
+<@NAM_RIG_LV2_ID@-metronome-beats>
+ a lv2:Parameter ; rdfs:label "Metronome Beats Per Bar" ; rdfs:range atom:Float .
+<@NAM_RIG_LV2_ID@-metronome-subdivision>
+ a lv2:Parameter ; rdfs:label "Metronome Subdivision" ; rdfs:range atom:Float .
+<@NAM_RIG_LV2_ID@-metronome-accent>
+ a lv2:Parameter ; rdfs:label "Metronome Accent Beat 1" ; rdfs:range atom:Float .
+<@NAM_RIG_LV2_ID@-metronome-gain>
+ a lv2:Parameter ; rdfs:label "Metronome Gain" ; rdfs:range atom:Float .
 
 <@NAM_RIG_LV2_ID@-transformer-ratio>
 	a units:Unit ; rdfs:label "Ratio" ; units:symbol "x" ; units:render "%f x" .
@@ -45,6 +57,12 @@
 	patch:writable
         <@NAM_RIG_LV2_ID@-tuner-reference-tone>,
         <@NAM_RIG_LV2_ID@-tuner-reference-gain>,
+        <@NAM_RIG_LV2_ID@-metronome-enable>,
+        <@NAM_RIG_LV2_ID@-metronome-bpm>,
+        <@NAM_RIG_LV2_ID@-metronome-beats>,
+        <@NAM_RIG_LV2_ID@-metronome-subdivision>,
+        <@NAM_RIG_LV2_ID@-metronome-accent>,
+        <@NAM_RIG_LV2_ID@-metronome-gain>,
 		<@NAM_RIG_LV2_ID@-pedal-model>,
 		<@NAM_RIG_LV2_ID@-amp-model>,
 		<@NAM_RIG_LV2_ID@-cab-model>,

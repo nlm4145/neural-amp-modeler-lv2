@@ -117,6 +117,9 @@ struct RigUIState {
   LV2_URID tunerCentsURID = 0;
   LV2_URID tunerLiveURID = 0, tunerConfidenceURID = 0, tunerLevelURID = 0;
   LV2_URID tunerToneURID = 0, tunerToneGainURID = 0;
+  LV2_URID metronomeEnableURID = 0, metronomeBpmURID = 0, metronomeBeatsURID = 0;
+  LV2_URID metronomeSubdivisionURID = 0, metronomeAccentURID = 0, metronomeGainURID = 0;
+  LV2_URID metronomeBeatURID = 0;
   LV2_URID inputDbURID = 0;
   LV2_URID preAmpDbURID = 0;
   LV2_URID postAmpDbURID = 0;

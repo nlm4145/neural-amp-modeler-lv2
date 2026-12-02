@@ -5,6 +5,10 @@
 #include <lv2/atom/forge.h>
 #define TONE "http://github.com/mikeoliphant/neural-amp-modeler-lv2#rig-tuner-reference-tone"
 #define GAIN "http://github.com/mikeoliphant/neural-amp-modeler-lv2#rig-tuner-reference-gain"
+#define MET_EN "http://github.com/mikeoliphant/neural-amp-modeler-lv2#rig-metronome-enable"
+#define MET_BPM "http://github.com/mikeoliphant/neural-amp-modeler-lv2#rig-metronome-bpm"
+#define MET_BEATS "http://github.com/mikeoliphant/neural-amp-modeler-lv2#rig-metronome-beats"
+#define MET_GAIN "http://github.com/mikeoliphant/neural-amp-modeler-lv2#rig-metronome-gain"
 static void command(Host* host,float hz,float gain,int send) {
   LV2_Atom_Forge forge;lv2_atom_forge_init(&forge,&host->map);
   lv2_atom_forge_set_buffer(&forge,host->control.bytes,kAtom);
@@ -67,6 +71,62 @@ int main(int argc,char**argv) {
   rms=silenceWithTone(host,.25,440,1);
   check(rms<.00001,"tuner bypass stops reference even if commands are renewed");
   check(host->healthy,"reference is identical in left and right channels");
+
+  // Metronome DSP check: stays audible with tuner bypassed & guitar muted, stops cleanly.
+  {
+    host->ctl[kEnable]=0; host->ctl[5]=-80;
+    LV2_Atom_Forge forge; lv2_atom_forge_init(&forge,&host->map);
+    lv2_atom_forge_set_buffer(&forge,host->control.bytes,kAtom);
+    LV2_Atom_Forge_Frame seq; lv2_atom_forge_sequence_head(&forge,&seq,0);
+    const char* uris[4]={MET_BPM,MET_BEATS,MET_GAIN,MET_EN};
+    const float vals[4]={120.0f,4.0f,0.25f,1.0f};
+    for(int k=0;k<4;++k){
+      LV2_Atom_Forge_Frame obj; lv2_atom_forge_frame_time(&forge,0);
+      lv2_atom_forge_object(&forge,&obj,0,mapUri(NULL,LV2_PATCH__Set));
+      lv2_atom_forge_key(&forge,mapUri(NULL,LV2_PATCH__property)); lv2_atom_forge_urid(&forge,mapUri(NULL,uris[k]));
+      lv2_atom_forge_key(&forge,mapUri(NULL,LV2_PATCH__value)); lv2_atom_forge_float(&forge,vals[k]);
+      lv2_atom_forge_pop(&forge,&obj);
+    }
+    lv2_atom_forge_pop(&forge,&seq);
+    float peak=0; int blocks=(int)llround(0.6*host->rate/host->block);
+    for(int b=0;b<blocks;++b){
+      if(b==1){
+        lv2_atom_forge_set_buffer(&forge,host->control.bytes,kAtom);
+        lv2_atom_forge_sequence_head(&forge,&seq,0);
+        lv2_atom_forge_pop(&forge,&seq);
+      }
+      memset(host->input,0,host->block*sizeof(float));
+      ((LV2_Atom_Sequence*)host->notify.bytes)->atom.size=kAtom-sizeof(LV2_Atom);
+      host->descriptor->run(host->instance,host->block);
+      for(uint32_t i=0;i<host->block;++i){
+        if(fabs(host->output[i]-host->right[i])>1e-7)host->healthy=0;
+        float v=fabsf(host->output[i]); if(v>peak)peak=v;
+      }
+    }
+    check(peak>0.05f,"metronome click audible with tuner bypassed & guitar muted: peak %.4f",peak);
+    // Stop metronome and verify decay to silence.
+    lv2_atom_forge_set_buffer(&forge,host->control.bytes,kAtom);
+    lv2_atom_forge_sequence_head(&forge,&seq,0);
+    LV2_Atom_Forge_Frame obj; lv2_atom_forge_frame_time(&forge,0);
+    lv2_atom_forge_object(&forge,&obj,0,mapUri(NULL,LV2_PATCH__Set));
+    lv2_atom_forge_key(&forge,mapUri(NULL,LV2_PATCH__property)); lv2_atom_forge_urid(&forge,mapUri(NULL,MET_EN));
+    lv2_atom_forge_key(&forge,mapUri(NULL,LV2_PATCH__value)); lv2_atom_forge_float(&forge,0.0f);
+    lv2_atom_forge_pop(&forge,&obj);
+    lv2_atom_forge_pop(&forge,&seq);
+    float endPeak=0;
+    for(int b=0;b<blocks;++b){
+      if(b==1){
+        lv2_atom_forge_set_buffer(&forge,host->control.bytes,kAtom);
+        lv2_atom_forge_sequence_head(&forge,&seq,0);
+        lv2_atom_forge_pop(&forge,&seq);
+      }
+      memset(host->input,0,host->block*sizeof(float));
+      ((LV2_Atom_Sequence*)host->notify.bytes)->atom.size=kAtom-sizeof(LV2_Atom);
+      host->descriptor->run(host->instance,host->block);
+      if(b>blocks/2)for(uint32_t i=0;i<host->block;++i){float v=fabsf(host->output[i]);if(v>endPeak)endPeak=v;}
+    }
+    check(endPeak<1e-5f,"metronome fades cleanly to silence after stop: peak %.6f",endPeak);
+  }
   closeHost(host);free(host);dlclose(library);
   printf("%s: tuner tools DSP (%d checks, %d failures)\n",fails?"FAIL":"PASS",checks,fails);
   return fails?1:0;

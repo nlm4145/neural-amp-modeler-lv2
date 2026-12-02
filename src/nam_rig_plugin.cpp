@@ -184,6 +184,13 @@ bool Plugin::initialize(double rate, const LV2_Feature* const* features) noexcep
   uris.tunerLevel = map->map(map->handle, NAMRig::Tuning::kLevelUri);
   uris.tunerTone = map->map(map->handle, NAMRig::Tuning::kToneUri);
   uris.tunerToneGain = map->map(map->handle, NAMRig::Tuning::kToneGainUri);
+  uris.metronomeEnable = map->map(map->handle, NAMRig::Tuning::kMetronomeEnableUri);
+  uris.metronomeBpm = map->map(map->handle, NAMRig::Tuning::kMetronomeBpmUri);
+  uris.metronomeBeats = map->map(map->handle, NAMRig::Tuning::kMetronomeBeatsUri);
+  uris.metronomeSubdivision = map->map(map->handle, NAMRig::Tuning::kMetronomeSubdivisionUri);
+  uris.metronomeAccent = map->map(map->handle, NAMRig::Tuning::kMetronomeAccentUri);
+  uris.metronomeGain = map->map(map->handle, NAMRig::Tuning::kMetronomeGainUri);
+  uris.metronomeBeat = map->map(map->handle, NAMRig::Tuning::kMetronomeBeatUri);
   uris.inputDb = map->map(map->handle, NAM_RIG_INPUT_DB_URI);
   uris.preAmpDb = map->map(map->handle, NAM_RIG_PRE_AMP_DB_URI);
   uris.postAmpDb = map->map(map->handle, NAM_RIG_POST_AMP_DB_URI);
@@ -648,6 +655,7 @@ LV2_Worker_Status Plugin::workResponse(LV2_Handle instance, uint32_t size, const
 
 void Plugin::tunerSetRates(double rate) {
   tunerToneSamplesLeft = 0; tunerToneGain = 0; tunerTonePhase = 0;
+  metronome.reset(rate);
   tuner.decimFactor = std::max(1, (int)std::lround(rate / 12000.0));
   const double dr = rate / tuner.decimFactor;
   tuner.decimRate = (float)dr;
@@ -815,6 +823,18 @@ void Plugin::processCore(uint32_t sampleCount, uint64_t deadlineTicks) noexcept 
         }
       } else if (propertyId == uris.tunerToneGain && value >= 0 && value <= .2512f) {
         tunerToneTargetGain = value;
+      } else if (propertyId == uris.metronomeEnable) {
+        metronome.setEnabled(value >= 0.5f);
+      } else if (propertyId == uris.metronomeBpm) {
+        metronome.setBpm(value);
+      } else if (propertyId == uris.metronomeBeats) {
+        metronome.setBeatsPerBar((int)std::lround(value));
+      } else if (propertyId == uris.metronomeSubdivision) {
+        metronome.setSubdivision((int)std::lround(value));
+      } else if (propertyId == uris.metronomeAccent) {
+        metronome.setAccent(value >= 0.5f);
+      } else if (propertyId == uris.metronomeGain && value >= 0 && value <= NAMRig::Metronome::kMaxGain) {
+        metronome.setTargetGain(value);
       }
       continue;
     }
@@ -2737,6 +2757,22 @@ void Plugin::processPostChain(float* mono, uint32_t count, bool cabInChain,
       ports.audio_out[i] += tone; ports.audio_out_r[i] += tone;
     }
     if (tunerToneGain < 1e-7f) tunerToneGain = 0;
+  }
+
+  // Metronome clicks are mixed post-output-trim so they remain audible while
+  // practicing or when the guitar is muted in the tuner.
+  {
+    int beatIndex = -1;
+    if (metronome.processAdd(ports.audio_out, ports.audio_out_r, count, &beatIndex)) {
+      LV2_Atom_Forge_Frame frame;
+      lv2_atom_forge_frame_time(&forge, 0);
+      lv2_atom_forge_object(&forge, &frame, 0, uris.patchSet);
+      lv2_atom_forge_key(&forge, uris.patchProperty);
+      lv2_atom_forge_urid(&forge, uris.metronomeBeat);
+      lv2_atom_forge_key(&forge, uris.patchValue);
+      lv2_atom_forge_float(&forge, (float)beatIndex);
+      lv2_atom_forge_pop(&forge, &frame);
+    }
   }
 
   // Final balance and linked peak limiting, including FX tails/reference tone.
