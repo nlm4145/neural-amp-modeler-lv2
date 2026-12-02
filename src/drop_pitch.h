@@ -23,9 +23,9 @@ namespace NAMRig {
 //    polyphase resampler (preserving exact beat-rate scaling on close minor-2nd dyads & 6-string chords).
 //  - 100% Rigid Coherent-Island Peak Phase Locking (kCohTolBins = 0.24) + low-band post-stop clamping
 //    for pure harmonic lobes and tight staccato stops.
-//  - Dual-Scale 10 ms Ws-Centered Short FFT + Post-Resampler 4th-order 1.75 kHz pitch-invariant
-//    pick-transient restoration and phase-locked cosine-bell attack handoff (crisp steel-string
-//    pick snap, 0.00 ms chug jitter, zero post-attack phase-cancellation dip).
+//  - Dual-Scale 10 ms Ws-Centered Short FFT + pitch-coherent inverse-pickup-skirt transient
+//    compensation and phase-locked cosine-bell attack handoff (crisp steel-string pick snap,
+//    0.00 ms chug jitter, zero post-attack phase-cancellation dip, and zero unshifted harmonic bleed).
 //  - Semitone-scaled baritone DI voicing (sub-HPF, 46-132 Hz pre-amp low-mud trim, preserved
 //    1.1-2.6 kHz snarl + upper-mid presence) + smooth Attack / Sustain shapers.
 //  - 3-Stage sample-deterministic STFT pipeline: low callback latency at 96 kHz / 32 samples while
@@ -121,7 +121,7 @@ class DropPitch {
     tiltGain_.assign(static_cast<size_t>(bins_), 1.0f);
     lowTiltGain_.assign(static_cast<size_t>(lowBins_), 1.0f);
     trCrossWeight_.assign(static_cast<size_t>(bins_), 0.0f);
-    trHiSuppress_.assign(static_cast<size_t>(bins_), 0.0f);
+    shortSnapCurve_.assign(static_cast<size_t>(shortHalfFft_ + 1), 0.0f);
     longLowBandWeight_.assign(static_cast<size_t>(bins_), 0.0f);
     instBin_.assign(static_cast<size_t>(bins_), 0.0f);
     rotAngle_.assign(static_cast<size_t>(bins_), 0.0f);
@@ -148,13 +148,17 @@ class DropPitch {
       w = w * w * (3.0 - 2.0 * w);
       trCrossWeight_[static_cast<size_t>(k)] = static_cast<float>(w);
 
-      double wh = std::clamp((f - 1850.0) / 950.0, 0.0, 1.0);
-      wh = wh * wh * (3.0 - 2.0 * wh);
-      trHiSuppress_[static_cast<size_t>(k)] = static_cast<float>(wh);
-
       double wl = std::clamp((295.0 - f) / (295.0 - 175.0), 0.0, 1.0);
       wl = wl * wl * (3.0 - 2.0 * wl);
       longLowBandWeight_[static_cast<size_t>(k)] = static_cast<float>(wl);
+    }
+    const double shortBinHz = sampleRate_ / static_cast<double>(shortFftSize_);
+    for (int j = 0; j <= shortHalfFft_; ++j) {
+      const double fIn = static_cast<double>(j) * shortBinHz;
+      const double u = std::clamp((fIn - 3000.0) / 2600.0, 0.0, 1.0);
+      const double s = u * u * (3.0 - 2.0 * u);
+      const double taper = std::clamp((11500.0 - fIn) / 3000.0, 0.0, 1.0);
+      shortSnapCurve_[static_cast<size_t>(j)] = static_cast<float>(s * taper);
     }
     for (int k = 0; k <= lowVocMaxBin_; ++k) {
       const double f = static_cast<double>(k) * lowBinHz;
@@ -177,12 +181,6 @@ class DropPitch {
     hfSlowSampleCoeff_ = 1.0f - std::exp(-1.0f / static_cast<float>(sampleRate_ * 0.016));
     onsetLockCooldown_ = static_cast<int64_t>(std::lround(sampleRate_ * 0.024));
     detHpf_.setHighPass(sampleRate_, 1800.0, 0.707);
-    pickSnapHpf_.setHighPass(sampleRate_, 1750.0, 0.707);
-    pickSnapHpf2_.setHighPass(sampleRate_, 1750.0, 0.707);
-    snapFastCoeff_ = 1.0f - std::exp(-1.0f / static_cast<float>(sampleRate_ * 0.00007));
-    snapFastRelCoeff_ = 1.0f - std::exp(-1.0f / static_cast<float>(sampleRate_ * 0.0009));
-    snapSlowCoeff_ = 1.0f - std::exp(-1.0f / static_cast<float>(sampleRate_ * 0.016));
-    snapHoldDecay_ = std::exp(-1.0f / static_cast<float>(sampleRate_ * 0.0030));
 
     atkXoverCoeff_ =
         1.0f - std::exp(-6.28318530717958647692f * 1350.0f / static_cast<float>(sampleRate_));
@@ -251,15 +249,10 @@ class DropPitch {
     atkFastEnv_ = 0.0f;
     atkSlowEnv_ = 0.0f;
     atkPulse_ = 0.0f;
-    snapFastEnv_ = 0.0f;
-    snapSlowEnv_ = 0.0f;
-    snapPulse_ = 0.0f;
     susEnv_ = 0.0f;
     susGain_ = 1.0f;
     subHpf_.reset();
     detHpf_.reset();
-    pickSnapHpf_.reset();
-    pickSnapHpf2_.reset();
   }
 
   int latencySamples(int semitones) const noexcept {
@@ -300,9 +293,6 @@ class DropPitch {
       smoothSustain_ = targetParams.sustain;
       configureShift(currentSemitones_, ratio_);
       atkLpState_ = atkFastEnv_ = atkSlowEnv_ = atkPulse_ = 0.0f;
-      snapFastEnv_ = snapSlowEnv_ = snapPulse_ = 0.0f;
-      pickSnapHpf_.reset();
-      pickSnapHpf2_.reset();
       susEnv_ = 0.0f;
       susGain_ = 1.0f;
       primeEngine();
@@ -315,13 +305,6 @@ class DropPitch {
 
     const float fadeStep = 1.0f / static_cast<float>(fadeSamples_);
     const float targetWet = targetSt != 0 ? 1.0f : 0.0f;
-    const double rightDist = static_cast<double>(anaWinLen_ / 2 - synOffset_);
-    const double olaAndPipe = 0.5 * static_cast<double>(synWinLen_) +
-                              static_cast<double>(kResMargin + 3 * pipeStep_);
-    const double exactLag = rightDist + olaAndPipe / ratio_;
-    const float downSnapAmt = currentSemitones_ < 0
-        ? std::min(1.0f, 0.30f * static_cast<float>(-currentSemitones_))
-        : 0.0f;
 
     constexpr uint32_t kCtrlChunk = 32u;
     for (uint32_t offset = 0; offset < count; offset += kCtrlChunk) {
@@ -368,34 +351,6 @@ class DropPitch {
           wet = subHpf_.process(wet);
         }
 
-        // Native-pitch >1.75 kHz pick-transient restoration (down-shifts only):
-        // 4th-order 1.75 kHz HPF + >2.6x crest ratio gate guarantees 0.000 bleed on
-        // steady notes/chords while restoring crisp steel-string pick snap.
-        if (downSnapAmt > 0.0f) {
-          const double alignedPos = static_cast<double>(writePos_ - 1) - (exactLag - sampleRate_ * 0.00016);
-          const float alignedDry = readRingCubic(alignedPos);
-          const float hfAligned = pickSnapHpf2_.process(pickSnapHpf_.process(alignedDry));
-          const float absHf = std::fabs(hfAligned);
-          snapFastEnv_ += (absHf - snapFastEnv_) * (absHf > snapFastEnv_ ? snapFastCoeff_ : snapFastRelCoeff_);
-          snapSlowEnv_ += (absHf - snapSlowEnv_) * snapSlowCoeff_;
-          const float snapRatio = snapFastEnv_ / std::max(snapSlowEnv_, 2.5e-3f);
-          const float snapOnset = (snapFastEnv_ > 0.0040f)
-              ? std::clamp((snapRatio - 2.6f) * 1.15f, 0.0f, 1.0f)
-              : 0.0f;
-          if (snapOnset > snapPulse_) {
-            snapPulse_ = snapOnset;
-          } else {
-            snapPulse_ *= snapHoldDecay_;
-            if (snapPulse_ < 1.0e-5f) snapPulse_ = 0.0f;
-          }
-          if (snapPulse_ > 0.0f) {
-            const float atkScale = std::max(0.25f, 1.0f + 0.55f * atkNorm);
-            wet += hfAligned * (1.06f * downSnapAmt * snapPulse_ * atkScale);
-          }
-        } else {
-          snapPulse_ = 0.0f;
-        }
-
         if (attackActive) {
           wet = applyAttackShaping(wet, atkNorm);
         } else {
@@ -424,10 +379,7 @@ class DropPitch {
       active_ = false;
       currentSemitones_ = 0;
       subHpf_.reset();
-      pickSnapHpf_.reset();
-      pickSnapHpf2_.reset();
       atkPulse_ = 0.0f;
-      snapPulse_ = 0.0f;
       susEnv_ = 0.0f;
       susGain_ = 1.0f;
       activeTrValid_ = false;
@@ -1491,9 +1443,11 @@ class DropPitch {
       for (int j = 0; j <= shortMaxBin; ++j) {
         const int kLong = std::min(vocMaxBin_, j * 4);
         const float tg = tiltGain_[kLong];
-        const float hiKeep = (downSnapAmt > 0.0f) ? (1.0f - 0.88f * downSnapAmt * trHiSuppress_[kLong]) : 1.0f;
-        const float baseTr = std::max(curFullBandTrMix_, curPickTransientMix_ * trCrossWeight_[kLong] * tg);
-        const float trW = std::max(curImpulseBypass_, baseTr * hiKeep) * invShortGain;
+        const float snapLift = 1.0f + (0.95f * downSnapAmt) * shortSnapCurve_[j];
+        const float baseTr = std::max(curFullBandTrMix_, curPickTransientMix_ * trCrossWeight_[kLong] * tg * snapLift);
+        const float trW = std::max(curImpulseBypass_,
+                                   baseTr * (curFullBandTrMix_ > 0.0f ? (1.0f + 0.45f * (snapLift - 1.0f)) : 1.0f)) *
+                          invShortGain;
         shortRe_[j] *= trW;
         shortIm_[j] *= trW;
       }
@@ -1664,13 +1618,6 @@ class DropPitch {
   float atkFastEnv_ = 0.0f;
   float atkSlowEnv_ = 0.0f;
   float atkPulse_ = 0.0f;
-  float snapFastCoeff_ = 0.05f;
-  float snapFastRelCoeff_ = 0.02f;
-  float snapSlowCoeff_ = 0.0014f;
-  float snapHoldDecay_ = 0.992f;
-  float snapFastEnv_ = 0.0f;
-  float snapSlowEnv_ = 0.0f;
-  float snapPulse_ = 0.0f;
   float susAttackCoeff_ = 0.008f;
   float susReleaseCoeff_ = 0.00015f;
   float susTightReleaseCoeff_ = 0.0006f;
@@ -1681,8 +1628,6 @@ class DropPitch {
 
   Biquad subHpf_;
   Biquad detHpf_;
-  Biquad pickSnapHpf_;
-  Biquad pickSnapHpf2_;
   PortableRealFFT longFft_;
   PortableRealFFT lowFft_;
   PortableRealFFT shortFft_;
@@ -1728,7 +1673,7 @@ class DropPitch {
   std::vector<float> tiltGain_;
   std::vector<float> lowTiltGain_;
   std::vector<float> trCrossWeight_;
-  std::vector<float> trHiSuppress_;
+  std::vector<float> shortSnapCurve_;
   std::vector<float> longLowBandWeight_;
   std::vector<float> lowBandWeight_;
   std::vector<float> instBin_;

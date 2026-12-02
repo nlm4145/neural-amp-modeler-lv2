@@ -965,8 +965,8 @@ int main() {
     assert(maxStep < 0.15);
   }
   // Verify enhanced DropPitch acoustic invariants:
-  // pitch-invariant pick-transient snap, high-SINAD 68 ms low-band power-chord tracking,
-  // and block-size bit-determinism (32 vs 512 frames).
+  // broadband humbucker pick-transient brightness, high-register harmonic purity (zero unshifted bleed),
+  // high-SINAD 68 ms low-band power-chord tracking, and block-size bit-determinism (32 vs 512 frames).
   {
     const double sr = 96000.0;
     constexpr double kTwoPi = 6.28318530717958647692;
@@ -982,43 +982,106 @@ int main() {
       return buf;
     };
 
-    // 1. Pick-click centroid stays pitch-invariant near its native frequency at -5 st.
+    // 1. Broadband humbucker-filtered pick impulse keeps ~3.2 kHz steel-string centroid at -3 and -5 st.
     {
       const size_t total = static_cast<size_t>(sr * 0.25);
       const size_t onset = static_cast<size_t>(sr * 0.05);
       std::vector<float> dry(total, 0.0f);
+      double ic1 = 0.0, ic2 = 0.0;
+      const double g = std::tan(3.14159265358979323846 * 3250.0 / sr);
+      const double k = 1.0 / 1.75;
+      const double a1 = 1.0 / (1.0 + g * (g + k)), a2 = g * a1, a3 = g * a2;
+      uint32_t rng = 1234567u;
       for (size_t i = onset; i < total; ++i) {
         const double t = static_cast<double>(i - onset) / sr;
-        const double click = std::exp(-t / 0.0014) *
-                             (0.45 * std::sin(kTwoPi * 3800.0 * t) +
-                              0.25 * std::sin(kTwoPi * 2600.0 * t));
-        const double body = std::exp(-t / 0.060) * 0.35 * std::sin(kTwoPi * 73.42 * t);
-        dry[i] = static_cast<float>(0.4 * (click + body));
+        rng = rng * 1664525u + 1013904223u;
+        const double noise = (static_cast<double>(rng >> 8) / 8388608.0 - 1.0);
+        const double rawPick = 1.8 * std::exp(-t / 0.00025) + 0.45 * std::exp(-t / 0.0018) * noise;
+        const double body = std::exp(-t / 0.070) * (0.45 * std::sin(kTwoPi * 73.42 * t) + 0.25 * std::sin(kTwoPi * 146.84 * t));
+        const double v3 = (rawPick + body) - ic2;
+        const double v1 = a1 * ic1 + a2 * v3;
+        const double v2 = ic2 + a2 * ic1 + a3 * v3;
+        ic1 = 2.0 * v1 - ic1;
+        ic2 = 2.0 * v2 - ic2;
+        dry[i] = static_cast<float>(0.35 * v2);
       }
-      const auto wet = runDrop(dry, -5);
-      NAMRig::DropPitch dpRef;
-      dpRef.prepare(sr);
-      const size_t lag = static_cast<size_t>(dpRef.latencySamples(-5));
-      const size_t n = static_cast<size_t>(sr * 0.012);
-      const size_t a = onset + lag;
-      double num = 0.0, den = 0.0;
-      for (double f = 1500.0; f <= 7000.0; f += 50.0) {
-        double re = 0.0, im = 0.0;
-        for (size_t k = 0; k < n && a + k < wet.size(); ++k) {
-          const double w = 0.5 - 0.5 * std::cos(kTwoPi * static_cast<double>(k) / static_cast<double>(n));
-          const double ang = kTwoPi * f * static_cast<double>(k) / sr;
-          re += wet[a + k] * w * std::cos(ang);
-          im -= wet[a + k] * w * std::sin(ang);
+      auto centroidAt = [&](int st) {
+        const auto buf = st == 0 ? dry : runDrop(dry, st);
+        NAMRig::DropPitch dpRef;
+        dpRef.prepare(sr);
+        const size_t lag = st == 0 ? 0 : static_cast<size_t>(dpRef.latencySamples(st));
+        const size_t n = static_cast<size_t>(sr * 0.010);
+        const size_t a = onset + lag;
+        double num = 0.0, den = 0.0;
+        for (double f = 1500.0; f <= 7500.0; f += 50.0) {
+          double re = 0.0, im = 0.0;
+          for (size_t m = 0; m < n && a + m < buf.size(); ++m) {
+            const double w = 0.5 - 0.5 * std::cos(kTwoPi * static_cast<double>(m) / static_cast<double>(n));
+            const double ang = kTwoPi * f * static_cast<double>(m) / sr;
+            re += buf[a + m] * w * std::cos(ang);
+            im -= buf[a + m] * w * std::sin(ang);
+          }
+          const double p = re * re + im * im;
+          num += f * p;
+          den += p;
         }
-        const double p = re * re + im * im;
-        num += f * p;
-        den += p;
-      }
-      const double centroid = den > 1e-24 ? num / den : 0.0;
-      assert(centroid > 3250.0);
+        return den > 1e-24 ? num / den : 0.0;
+      };
+      assert(centroidAt(-3) > 3150.0);
+      assert(centroidAt(-5) > 3100.0);
     }
 
-    // 2. Drop-D power chord (D2 + A2 + D3) at -5 st achieves > 22 dB harmonic SINAD.
+    // 2. High-register 12-harmonic lead note (G#4 = 415.3 Hz -> F4 = 349.2 Hz at -3 st)
+    // must shift cleanly with > 40 dB SINAD and zero unshifted harmonic bleed (regression for
+    // discordant ring-modulation sidebands on upper-fret melodic lines).
+    {
+      const size_t total = static_cast<size_t>(sr * 1.0);
+      std::vector<float> dry(total, 0.0f);
+      const double fIn = 415.30;
+      for (size_t i = 0; i < total; ++i) {
+        const double t = static_cast<double>(i) / sr;
+        const double fade = std::min(1.0, t / 0.02);
+        double s = 0.0;
+        for (int h = 1; h <= 12; ++h) s += (1.0 / static_cast<double>(h)) * std::sin(kTwoPi * (h * fIn) * t);
+        dry[i] = static_cast<float>(0.18 * fade * s);
+      }
+      const auto wet = runDrop(dry, -3);
+      const double fOut = fIn * std::pow(2.0, -3.0 / 12.0);
+      const size_t a = static_cast<size_t>(sr * 0.35);
+      const size_t n = static_cast<size_t>(sr * 0.45);
+      double sigE = 0.0, totE = 0.0, unshiftedE = 0.0, sumW = 0.0, sumW2 = 0.0;
+      for (size_t k = 0; k < n; ++k) {
+        const double w = 0.5 - 0.5 * std::cos(kTwoPi * static_cast<double>(k) / static_cast<double>(n));
+        sumW += w;
+        sumW2 += w * w;
+        const double v = wet[a + k] * w;
+        totE += v * v;
+      }
+      const double scale = 2.0 * sumW2 / (sumW * sumW);
+      for (int h = 1; h <= 12; ++h) {
+        double reOut = 0.0, imOut = 0.0, reIn = 0.0, imIn = 0.0;
+        for (size_t k = 0; k < n; ++k) {
+          const double w = 0.5 - 0.5 * std::cos(kTwoPi * static_cast<double>(k) / static_cast<double>(n));
+          const double angOut = kTwoPi * (h * fOut) * static_cast<double>(k) / sr;
+          reOut += wet[a + k] * w * std::cos(angOut);
+          imOut -= wet[a + k] * w * std::sin(angOut);
+          if (h >= 5) {
+            const double angIn = kTwoPi * (h * fIn) * static_cast<double>(k) / sr;
+            reIn += wet[a + k] * w * std::cos(angIn);
+            imIn -= wet[a + k] * w * std::sin(angIn);
+          }
+        }
+        sigE += scale * (reOut * reOut + imOut * imOut);
+        if (h >= 5) unshiftedE += scale * (reIn * reIn + imIn * imIn);
+      }
+      const double noiseE = std::max(1e-18, totE - sigE);
+      const double hiSinadDb = 10.0 * std::log10(std::max(1e-18, sigE) / noiseE);
+      const double unshiftedRelDb = 10.0 * std::log10(std::max(1e-24, unshiftedE) / std::max(1e-18, sigE));
+      assert(hiSinadDb > 40.0);
+      assert(unshiftedRelDb < -40.0);
+    }
+
+    // 3. Drop-D power chord (D2 + A2 + D3) at -5 st achieves > 22 dB harmonic SINAD.
     {
       const size_t total = static_cast<size_t>(sr * 1.1);
       std::vector<float> dry(total, 0.0f);
