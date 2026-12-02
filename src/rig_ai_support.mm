@@ -23,6 +23,8 @@ NSString* rigAIControlReference() {
   NSMutableString* text = [NSMutableString string];
   NAMRig::forEachRigControlSymbol([&](uint32_t port, const char*) {
     if (rigAIIsPlayerFixedControlPort(port)) return;
+    if (NAMRig::isPinEqPort(port) &&
+        NAMRig::pinEqPaneOf(port) == static_cast<size_t>(NAMRig::PinEqPane::Speaker)) return;
     const auto* c = NAMRig::rigControlContract(port);
     if (!c) return;
     [text appendFormat:@"%s: %g..%g %s; default %g%s%s\n", c->symbol,

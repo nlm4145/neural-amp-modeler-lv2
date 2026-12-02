@@ -10,6 +10,7 @@
 //
 // Build: clang++ -O2 -std=c++17 -Isrc tests/verify_space_fx.cpp
 #include "space_fx.h"
+#include "headphone_monitor.h"
 
 #include <algorithm>
 #include <cmath>
@@ -870,6 +871,129 @@ int main() {
     leg.process(legL.data(), legR.data(), legL.size(), 60.0f, 60.0f, 70.0f, 50.0f, 40.0f, 10.0f, true, true, false);
     check(allFinite(legL) && allFinite(legR) && energy(legL, 100, 4096) > 1.0e-5,
           "PlateReverb legacy A/B mode remains operational");
+  }
+
+  // HeadphoneMonitor: bit-exact Off, head-shadowed crossfeed, <25 ms Haas fusion
+  // with centered sub-bass, open-back vs closed-back curves, and click-free A/B.
+  {
+    using HM = NAMRig::HeadphoneMonitor;
+    for (double sr : {44100.0, 48000.0, 96000.0, 192000.0}) {
+      HM mon;
+      mon.initialize(sr);
+      mon.setMode(HM::kOff);
+      auto dryL = tone(2048, sr, 440.0), dryR = tone(2048, sr, 660.0);
+      auto l = dryL, r = dryR;
+      mon.process(l.data(), r.data(), static_cast<uint32_t>(l.size()));
+      check(l == dryL && r == dryR && !mon.isActiveOrFading(),
+            "HeadphoneMonitor kOff is bit-exact passthrough");
+    }
+
+    const double sr = 96000.0;
+    // 1. Hard-panned Left crossfeeds into Right ear with head-shadow (<1.85 kHz > 6 kHz).
+    auto crossRatio = [&](double hz) {
+      const size_t n = static_cast<size_t>(sr * 0.25);
+      auto l = tone(n, sr, hz);
+      std::vector<float> r(n, 0.0f);
+      HM mon;
+      mon.initialize(sr);
+      mon.setMode(HM::kOpenBackNearfield);
+      mon.process(l.data(), r.data(), static_cast<uint32_t>(n));
+      return energy(r, n / 2, n) / std::max(1.0e-12, energy(l, n / 2, n));
+    };
+    const double xfeed300 = crossRatio(300.0);
+    const double xfeed6k = crossRatio(6000.0);
+    check(xfeed300 > 0.02 && xfeed300 > xfeed6k * 2.5,
+          "HeadphoneMonitor crossfeeds hard-panned audio with natural head-shadow above 1.85 kHz");
+
+    // 2. Impulse through Amp-in-Room finishes Haas reflections rapidly (>45 dB down by 35 ms, zero tail).
+    {
+      const size_t n = static_cast<size_t>(sr * 0.12);
+      auto warmupL = std::vector<float>(4096, 0.0f), warmupR = warmupL;
+      HM mon;
+      mon.initialize(sr);
+      mon.setMode(HM::kOpenBackAmpInRoom);
+      mon.process(warmupL.data(), warmupR.data(), 4096);
+      auto impL = impulse(n), impR = impulse(n);
+      mon.process(impL.data(), impR.data(), static_cast<uint32_t>(n));
+      const size_t tailStart = static_cast<size_t>(sr * 0.035);
+      const double earlyTotal = energy(impL, 0, tailStart) + energy(impR, 0, tailStart);
+      const double lateTotal = energy(impL, tailStart, n) + energy(impR, tailStart, n);
+      const double earlySideE = [&]() {
+        double s = 0.0;
+        for (size_t i = 0; i < tailStart; ++i) {
+          const double d = 0.5 * (static_cast<double>(impL[i]) - impR[i]);
+          s += d * d;
+        }
+        return s;
+      }();
+      check(earlySideE > 1.0e-4 && lateTotal < earlyTotal * 3.0e-5,
+            "HeadphoneMonitor Haas externalization decorrelates mono within <35 ms (>45 dB decay, zero tail)");
+    }
+
+    // 3. Spectral curves: Open-Back lifts 65 Hz boundary thump while Closed-Back stays tight;
+    //    all active modes soften 3.65 kHz ear-canal glare and 10 kHz fizz relative to ~1 kHz band.
+    auto bandGainDb = [&](int mode, std::initializer_list<double> freqs) {
+      double accDb = 0.0;
+      for (double hz : freqs) {
+        const size_t n = static_cast<size_t>(sr * 0.25);
+        auto dry = tone(n, sr, hz);
+        auto l = dry, r = dry;
+        HM mon;
+        mon.initialize(sr);
+        mon.setMode(mode);
+        mon.process(l.data(), r.data(), static_cast<uint32_t>(n));
+        const double inE = energy(dry, n / 2, n);
+        const double outE = 0.5 * (energy(l, n / 2, n) + energy(r, n / 2, n));
+        accDb += 10.0 * std::log10(std::max(1.0e-18, outE) / std::max(1.0e-18, inE));
+      }
+      return accDb / static_cast<double>(freqs.size());
+    };
+    const auto midRef = {820.0, 1000.0, 1220.0};
+    const double nfMid = bandGainDb(HM::kOpenBackNearfield, midRef);
+    const double airMid = bandGainDb(HM::kOpenBackAmpInRoom, midRef);
+    const double cbMid = bandGainDb(HM::kClosedBackIem, midRef);
+    const double nf65 = bandGainDb(HM::kOpenBackNearfield, {58.0, 68.0, 78.0}) - nfMid;
+    const double air65 = bandGainDb(HM::kOpenBackAmpInRoom, {58.0, 68.0, 78.0}) - airMid;
+    const double cb65 = bandGainDb(HM::kClosedBackIem, {58.0, 68.0, 78.0}) - cbMid;
+    const double nf3k6 = bandGainDb(HM::kOpenBackNearfield, {3450.0, 3650.0, 3850.0}) - nfMid;
+    const double nf10k = bandGainDb(HM::kOpenBackNearfield, {9000.0, 10500.0, 12000.0}) - nfMid;
+    check(nf65 > 1.8 && air65 > nf65 && std::fabs(cb65) < 0.9,
+          "Open-Back modes restore 65 Hz speaker-boundary thump while Closed-Back/IEM stays flat in subs");
+    check(nf3k6 < -1.0 && nf10k < -1.2,
+          "HeadphoneMonitor relaxes 3.65 kHz ear-canal glare and >7 kHz close-mic air");
+
+    // 4. Click-free live cycling across all modes and return to bit-exact kOff.
+    {
+      HM mon;
+      mon.initialize(48000.0);
+      const size_t block = 128;
+      const int seq[] = {HM::kOff, HM::kOpenBackNearfield, HM::kOpenBackAmpInRoom,
+                         HM::kClosedBackIem, HM::kOff};
+      float prev = 0.0f, worstStep = 0.0f;
+      bool okFinite = true;
+      size_t sampleIdx = 0;
+      for (int m : seq) {
+        mon.setMode(m);
+        for (int b = 0; b < 40; ++b) {
+          std::vector<float> l(block), r(block);
+          for (size_t i = 0; i < block; ++i, ++sampleIdx) {
+            const float s = 0.25f * std::sin(static_cast<float>(2.0 * kPi * 330.0 * sampleIdx / 48000.0));
+            l[i] = r[i] = s;
+          }
+          mon.process(l.data(), r.data(), block);
+          for (size_t i = 0; i < block; ++i) {
+            if (!std::isfinite(l[i]) || !std::isfinite(r[i])) okFinite = false;
+            if (sampleIdx > 10) worstStep = std::max(worstStep, std::fabs(l[i] - prev));
+            prev = l[i];
+          }
+        }
+      }
+      auto postL = tone(512, 48000.0, 440.0), postR = postL;
+      auto ref = postL;
+      mon.process(postL.data(), postR.data(), 512);
+      check(okFinite && worstStep < 0.05f && postL == ref && postR == ref,
+            "HeadphoneMonitor cycles live across all modes click-free and settles back to bit-exact Off");
+    }
   }
 
   std::printf(failures ? "\nFAILED (%d)\n" : "\nALL PASSED (0 failures)\n",

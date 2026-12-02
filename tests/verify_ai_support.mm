@@ -29,6 +29,8 @@ int main(int argc, char** argv) {
     CHECK([rigAIControlReference() containsString:@"7=True 16x"]);
     CHECK([rigAIControlReference() containsString:@"8=True 32x"]);
     CHECK(![rigAIControlReference() containsString:@"quality_scale:"]);
+    CHECK([rigAIControlReference() containsString:@"cab_console_pin1_shape:"]);
+    CHECK(![rigAIControlReference() containsString:@"speaker_pin1_shape:"]);
     NSString* json = @"{\"controls\":{\"bass\":-2,\"od_tone\":62},\"amp_model\":\"Amp/A/clean.nam\"}";
     CHECK(rigAIParseResponse(json, nil).controls[@"od_tone"].floatValue == 62);
     CHECK(rigAIParseResponse([NSString stringWithFormat:@"```json\n%@\n```", json], nil));

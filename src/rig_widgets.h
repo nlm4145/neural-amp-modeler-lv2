@@ -21,6 +21,7 @@ typedef NS_ENUM(NSInteger, RigKnobColorStyle) {
 @interface RigKnob : NSSlider
 @property(nonatomic) double defaultValue;
 @property(nonatomic) RigKnobColorStyle colorStyle;
+@property(nonatomic) BOOL lit;
 @end
 
 RigKnobColorStyle rigKnobColorStyleForPort(uint32_t port);

@@ -278,21 +278,23 @@ static void verifyPinEditors(Runtime& runtime, Host& host, Class presetClass) {
   using namespace NAMRig;
   RigUIState* state = runtime.state;
   stage = "graph pin editors / wiring";
-  REQUIRE(state->sculptVisualizer && state->transformerVisualizer && state->cabConsoleVisualizer &&
-          state->speakerVisualizer);
+  REQUIRE(state->sculptVisualizer && state->transformerVisualizer && state->cabConsoleVisualizer);
+  CHECK(!state->speakerVisualizer);
   CHECK(state->pinEditors[(size_t)PinEqPane::Sculpt] == state->sculptVisualizer.pinEditor);
   CHECK(state->pinEditors[(size_t)PinEqPane::Transformer] == state->transformerVisualizer.pinEditor);
   CHECK(state->pinEditors[(size_t)PinEqPane::CabConsole] == state->cabConsoleVisualizer.pinEditor);
-  CHECK(state->pinEditors[(size_t)PinEqPane::Speaker] == state->speakerVisualizer.pinEditor);
-  for (size_t pane = 0; pane < kPinEqPaneCount; ++pane) {
-    NAMPinEQEditor* editor = state->pinEditors[pane];
+  CHECK(!state->pinEditors[(size_t)PinEqPane::Speaker]);
+  for (PinEqPane pane : {PinEqPane::Sculpt, PinEqPane::Transformer, PinEqPane::CabConsole}) {
+    NAMPinEQEditor* editor = state->pinEditors[(size_t)pane];
     REQUIRE(editor && editor.onChange && editor.onCommit);
-    CHECK(editor.pane == (PinEqPane)pane);
+    CHECK(editor.pane == pane);
   }
   CHECK(state->sculptVisualizer.pinEditor.superview == state->sculptVisualizer);
-  CHECK(state->speakerVisualizer.pinEditor.superview == state->speakerVisualizer);
+  NAMSpeakerDynamicsVisualizer* readOnlySpk =
+      [[NAMSpeakerDynamicsVisualizer alloc] initWithFrame:NSMakeRect(0, 0, 240, 120)];
+  CHECK(!readOnlySpk.pinEditor);
 
-  stage = "graph pin editors / speaker slot preset and drawn load";
+  stage = "graph pin editors / speaker slot preset and profile controls";
   NSInteger speakerSlot = -1;
   for (NSUInteger i = 0; i < state->deckSlotSpecs.count; ++i)
     if ([state->deckSlotSpecs[i][@"key"] isEqualToString:@"speaker"]) speakerSlot = (NSInteger)i;
@@ -301,13 +303,12 @@ static void verifyPinEditors(Runtime& runtime, Host& host, Class presetClass) {
   CHECK(speakerValues[[NSString stringWithFormat:@"%u", kSpeakerProfileBPort]] != nil);
   for (size_t i = 0; i < kPinEqPanePorts; ++i) {
     const uint32_t port = pinEqPort(PinEqPane::Speaker, 0, 0) + (uint32_t)i;
-    CHECK(speakerValues[[NSString stringWithFormat:@"%u", port]] != nil);
+    CHECK(speakerValues[[NSString stringWithFormat:@"%u", port]] == nil);
   }
   REQUIRE(state->deckSpeakerBProfilePopup);
   CHECK(state->deckSpeakerBProfilePopup.tag == (NSInteger)kSpeakerProfileBPort);
   CHECK(state->deckSpeakerBProfilePopup.numberOfItems == SpeakerDynamics::kProfileBCount);
   CHECK(state->deckSpeakerBProfilePopup.indexOfSelectedItem == SpeakerDynamics::kMatchCabA);
-  // Auto resolves from the displayed Cab A path, as in the DSP; Power ON feeds damping.
   drain();
   state->displayPath(2, "/irs/Mesa Recto V30.wav");
   state->displayPath(3, "/irs/Marshall Greenback G12M.wav");
@@ -317,7 +318,7 @@ static void verifyPinEditors(Runtime& runtime, Host& host, Class presetClass) {
   const float autoProfile = SpeakerDynamics::kAuto;
   runtime.descriptor->port_event(state, 42, sizeof(autoProfile), 0, &autoProfile);
   drain();
-  CHECK(state->speakerVisualizer.profile == SpeakerDynamics::kModern412);
+  CHECK(state->deckSpeakerProfilePopup.indexOfSelectedItem == SpeakerDynamics::kAuto);
   const float spkBCap = SpeakerDynamics::kCaptured;
   const float spkBMatch = SpeakerDynamics::kMatchCabA;
   runtime.descriptor->port_event(state, kSpeakerProfileBPort, sizeof(spkBCap), 0, &spkBCap);
@@ -326,39 +327,16 @@ static void verifyPinEditors(Runtime& runtime, Host& host, Class presetClass) {
   runtime.descriptor->port_event(state, kSpeakerProfileBPort, sizeof(spkBMatch), 0, &spkBMatch);
   drain();
   CHECK(state->deckSpeakerBProfilePopup.indexOfSelectedItem == SpeakerDynamics::kMatchCabA);
-  const float nfb = 50.0f, powerOn = 1.0f, powerOff = 0.0f;
-  const uint32_t powerPort = kRackControlFirstPort + (uint32_t)Rack::Power;
-  runtime.descriptor->port_event(state, powerPort, sizeof(powerOn), 0, &powerOn);
-  runtime.descriptor->port_event(state, 38, sizeof(nfb), 0, &nfb);
-  drain();
-  CHECK(near(state->speakerVisualizer.damping, 0.5f));
-  runtime.descriptor->port_event(state, powerPort, sizeof(powerOff), 0, &powerOff);
-  drain();
-  CHECK(state->speakerVisualizer.damping == 0.0f);
   const float captured0 = SpeakerDynamics::kCaptured;
   runtime.descriptor->port_event(state, 42, sizeof(captured0), 0, &captured0);
-  runtime.descriptor->port_event(state, powerPort, sizeof(powerOn), 0, &powerOn);
   drain();
-  CHECK(state->speakerVisualizer.profile == SpeakerDynamics::kCaptured);
+  CHECK(state->deckSpeakerProfilePopup.indexOfSelectedItem == SpeakerDynamics::kCaptured);
 
-  // Auto visualizer Cab B fallback when Cab A is bypassed or cleared, plus NaN clamping.
-  const float cabBOn = 1.0f, cabBOff = 0.0f, cabAOn = 1.0f, cabAOff = 0.0f;
-  runtime.descriptor->port_event(state, 42, sizeof(autoProfile), 0, &autoProfile);
-  runtime.descriptor->port_event(state, 47, sizeof(cabBOn), 0, &cabBOn);
-  runtime.descriptor->port_event(state, 9, sizeof(cabAOff), 0, &cabAOff);
-  drain();
-  CHECK(state->speakerVisualizer.profile == SpeakerDynamics::kUK412);
-  runtime.descriptor->port_event(state, 9, sizeof(cabAOn), 0, &cabAOn);
-  drain();
-  CHECK(state->speakerVisualizer.profile == SpeakerDynamics::kModern412);
-  state->displayPath(2, "");
-  drain();
-  CHECK(state->speakerVisualizer.profile == SpeakerDynamics::kUK412);
+  const float cabBOff = 0.0f;
   const float nanVal = std::numeric_limits<float>::quiet_NaN();
   runtime.descriptor->port_event(state, 42, sizeof(nanVal), 0, &nanVal);
   runtime.descriptor->port_event(state, kSpeakerProfileBPort, sizeof(nanVal), 0, &nanVal);
   drain();
-  CHECK(state->speakerVisualizer.profile == SpeakerDynamics::kCaptured);
   CHECK(state->deckSpeakerProfilePopup.indexOfSelectedItem == SpeakerDynamics::kCaptured);
   CHECK(state->deckSpeakerBProfilePopup.indexOfSelectedItem == SpeakerDynamics::kMatchCabA);
   state->displayPath(2, "/irs/Mesa Recto V30.wav");
@@ -2401,13 +2379,26 @@ static void verifyStageMeters(Runtime& runtime) {
     }
   }
 
-  stage = "workspace / cabinet navigation has one blend destination";
+  stage = "workspace / cabinet navigation merges speaker and blend into one destination";
   [state->workspace selectStage:3];
-  [state->workspace selectModule:@"align"];
-  CHECK([state->workspace.selectedModule isEqualToString:@"cablab"]);
-  CHECK(!((NSView*)racks[@"cablab"]).isHiddenOrHasHiddenAncestor);
-  for (RigButton* button in [workspace valueForKey:@"moduleButtons"])
+  for (NSString* alias in @[@"align", @"speaker"]) {
+    [state->workspace selectModule:alias];
+    CHECK([state->workspace.selectedModule isEqualToString:@"cablab"]);
+  }
+  NSView* cabRack = racks[@"cablab"];
+  NSView* spkRack = [workspace valueForKey:@"speakerRack"];
+  REQUIRE(cabRack && spkRack);
+  CHECK(!cabRack.isHiddenOrHasHiddenAncestor);
+  CHECK(!spkRack.isHiddenOrHasHiddenAncestor);
+  CHECK(cabRack.superview == pages[@"cablab"]);
+  CHECK(spkRack.superview == pages[@"cablab"]);
+  CHECK(NSContainsRect(pages[@"cablab"].bounds, cabRack.frame));
+  CHECK(NSContainsRect(pages[@"cablab"].bounds, spkRack.frame));
+  CHECK(!NSIntersectsRect(spkRack.frame, cabRack.frame));
+  for (RigButton* button in [workspace valueForKey:@"moduleButtons"]) {
     CHECK(![button.accessibilityIdentifier isEqualToString:@"align"]);
+    CHECK(![button.accessibilityIdentifier isEqualToString:@"speaker"]);
+  }
 
   stage = "stage meters / independent exported patch:Set routing";
   const std::array<LV2_URID, 4> properties = {state->inputDbURID, state->preAmpDbURID,
@@ -2654,15 +2645,12 @@ static void verifyCabSwap(Runtime& runtime) {
   state->updateControl(NAMRig::kSpeakerProfileBPort,
                        static_cast<float>(NAMRig::SpeakerDynamics::kUK412));
   drain();
-  CHECK(state->speakerVisualizer.profile == NAMRig::SpeakerDynamics::kUK412);
-  CHECK(!state->speakerVisualizer.cabAActive && state->speakerVisualizer.cabBActive);
 
   [(id<TransformerTestController>)state->uiController resetAllKnobs:nil];
   drain();
   CHECK((int)(state->currentPortValueForSlot(42) + 0.5f) == NAMRig::SpeakerDynamics::kCaptured);
   CHECK((int)(state->currentPortValueForSlot(NAMRig::kSpeakerProfileBPort) + 0.5f) ==
         NAMRig::SpeakerDynamics::kMatchCabA);
-  CHECK(state->speakerVisualizer.profile == NAMRig::SpeakerDynamics::kCaptured);
   state->powerButtons[2].state = NSControlStateValueOn;
   state->powerButtons[3].state = NSControlStateValueOff;
   state->refreshSpeakerVisualizer();

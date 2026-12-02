@@ -33,6 +33,7 @@
 
 #include "nam_rig_plugin.h"
 #include "amp_engine_mode.h"
+#include "headphone_monitor.h"
 #include "cabinet_worker.h"
 #include "polyphase_worker.h"
 #include "rack_controls.h"
@@ -761,6 +762,8 @@ class StandaloneHost {
       return fail(error, @"The rig DSP could not be initialized.");
     }
     standaloneHeadroomGuard_.initialize(sampleRate_);
+    headphoneMonitor_.initialize(sampleRate_);
+    headphoneGuard_.initialize(sampleRate_);
 
     resetSequence(controlBuffer_, sizeof(LV2_Atom_Sequence_Body), true);
     resetSequence(notifyBuffer_, kAtomBufferSize - sizeof(LV2_Atom), true);
@@ -960,6 +963,8 @@ class StandaloneHost {
   static constexpr size_t kLegacyMulticoreHelpers = 3;
 
   MulticoreMode multicoreMode() const noexcept { return multicoreMode_; }
+  int headphoneMode() const noexcept { return headphoneMonitor_.mode(); }
+  void setHeadphoneMode(int mode) noexcept { headphoneMonitor_.setMode(mode); }
   size_t totalMulticoreHelpers() const noexcept { return polyphaseWorker_.helperCount(); }
   size_t activeMulticoreThreads() const noexcept {
     return polyphaseWorker_.effectiveHelperCount() + 1;
@@ -1518,6 +1523,8 @@ class StandaloneHost {
     if (plugin_ && std::fabs(plugin_->hostSampleRate - sampleRate_) > 0.5) {
       plugin_->setSampleRateAndReload(sampleRate_);
       standaloneHeadroomGuard_.initialize(sampleRate_);
+      headphoneMonitor_.initialize(sampleRate_);
+      headphoneGuard_.initialize(sampleRate_);
     }
     if (diPlaySourceURL_ && std::fabs(diPlaySampleRate_ - sampleRate_) > 0.5) {
       const bool wasActive = isDIPlaybackActive();
@@ -2060,6 +2067,16 @@ class StandaloneHost {
       if (pushed > 0) {
         outputRecordedFrames_.fetch_add(pushed, std::memory_order_relaxed);
       }
+    }
+
+    // Apply Headphone Monitoring Mode strictly after WAV & Riff Recorder taps so
+    // recordings and presets stay speaker-flat while headphones hear in-room monitors.
+    const bool hpWasActive = headphoneMonitor_.isActiveOrFading();
+    headphoneMonitor_.process(output_.data(), outputR_.data(), frames);
+    if (hpWasActive || headphoneMonitor_.isActiveOrFading()) {
+      headphoneGuard_.process(output_.data(), outputR_.data(), frames, -0.15f, 0.0f, true);
+    } else {
+      headphoneGuard_.process(output_.data(), outputR_.data(), frames, 0.0f, 0.0f, false);
     }
 
     // The block peak only drives the animated amp icons; skip the scan while
@@ -2651,6 +2668,8 @@ class StandaloneHost {
 
   std::unique_ptr<NAMRig::Plugin> plugin_;
   NAMRig::MasterOutput standaloneHeadroomGuard_;
+  NAMRig::HeadphoneMonitor headphoneMonitor_;
+  NAMRig::MasterOutput headphoneGuard_;
   uint64_t outputDitherRng_ = 0x9E3779B97F4A7C15ULL;
   const LV2UI_Descriptor* uiDescriptor_ = nullptr;
   LV2UI_Handle uiHandle_ = nullptr;
@@ -2855,8 +2874,12 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
   NSView* _pluginHostView;
   NSPopUpButton* _audioPopup;
   NSMenu* _mcPillMenu;
+  NSMenu* _appMenu;
   NSMenu* _appAudioSubmenu;
   NSMenu* _appCalibrationSubmenu;
+  NSMenu* _appHeadphoneSubmenu;
+  NSMenuItem* _appHeadphoneToggleItem;
+  int _lastActiveHeadphoneMode;
   StandaloneAnimatedAmpView* _dockAmpView;
   std::unique_ptr<StandaloneHost> _host;
 }
@@ -2881,13 +2904,17 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
   NSString* khzStr = (std::fabs(khz - std::round(khz)) < 0.05)
       ? [NSString stringWithFormat:@"%.0fk", khz]
       : [NSString stringWithFormat:@"%.1fk", khz];
+  NSString* hpSuffix = (_host->headphoneMode() != NAMRig::HeadphoneMonitor::kOff)
+      ? [NSString stringWithFormat:@" · HP (%s)",
+                                   NAMRig::HeadphoneMonitor::modeShortBadge(_host->headphoneMode())]
+      : @"";
   // Same interface both ways: don't repeat the device name (full names are in the tooltip).
   if ([inShort isEqualToString:outShort]) {
-    return [NSString stringWithFormat:@"%@%@ ▸%@ · %@/%u",
-                                      inShort, chTag, outChTag, khzStr, _host->bufferSize()];
+    return [NSString stringWithFormat:@"%@%@ ▸%@ · %@/%u%@",
+                                      inShort, chTag, outChTag, khzStr, _host->bufferSize(), hpSuffix];
   }
-  return [NSString stringWithFormat:@"%@%@ ▸ %@%@ · %@/%u",
-                                    inShort, chTag, outShort, outChTag, khzStr, _host->bufferSize()];
+  return [NSString stringWithFormat:@"%@%@ ▸ %@%@ · %@/%u%@",
+                                    inShort, chTag, outShort, outChTag, khzStr, _host->bufferSize(), hpSuffix];
 }
 
 - (void)populateAudioMenu:(NSMenu*)menu includeTitleItem:(BOOL)includeTitleItem {
@@ -3130,6 +3157,11 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
     }
   }
 
+  // 7c. HEADPHONE MONITORING MODE (LIVE MONITOR ONLY)
+  [menu addItem:[NSMenuItem separatorItem]];
+  addHeader(@"HEADPHONE MONITORING MODE (⌥⌘H)");
+  [self appendHeadphoneItemsToMenu:menu includeSeparatorsAndNote:NO];
+
   // 8. PROFILER
   [menu addItem:[NSMenuItem separatorItem]];
   addHeader(@"DSP PERFORMANCE PROFILER");
@@ -3241,6 +3273,105 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
   }
 }
 
+- (void)appendHeadphoneItemsToMenu:(NSMenu*)menu includeSeparatorsAndNote:(BOOL)includeSeparatorsAndNote {
+  using HM = NAMRig::HeadphoneMonitor;
+  const int curMode = _host ? _host->headphoneMode() : HM::kOff;
+
+  struct HpEntry {
+    int mode;
+    NSString* title;
+    NSString* tip;
+  };
+  const HpEntry kEntries[] = {
+    {HM::kOff,
+     @"Off (Active Speakers)",
+     @"Bypass headphone spatializer — bit-exact flat output for active studio monitors."},
+    {HM::kOpenBackNearfield,
+     @"Open-Back — Studio Nearfields",
+     @"±30° calibrated studio monitors in a treated control room: 265 µs binaural crossfeed, 1.9–12 ms Haas reflections, +2.8 dB <92 Hz open-back boundary thump, and 3.65 kHz ear-canal de-glare."},
+    {HM::kOpenBackAmpInRoom,
+     @"Open-Back — Amp in the Room",
+     @"Standing 6–8 ft in front of a real cabinet in a wood tracking room: 310 µs crossfeed, richer 2.5–17 ms wood reflections, +3.4 dB floor-coupled 4x12 knock, and off-axis cone smoothness."},
+    {HM::kClosedBackIem,
+     @"Closed-Back / IEMs",
+     @"Binaural nearfield crossfeed, 1.9–12 ms Haas externalization, -0.9 dB 215 Hz cup-boxiness trim, and pinna de-glare without extra sub-bass boost."},
+  };
+
+  for (size_t idx = 0; idx < sizeof(kEntries) / sizeof(kEntries[0]); ++idx) {
+    const auto& e = kEntries[idx];
+    if (includeSeparatorsAndNote && idx == 1) {
+      [menu addItem:[NSMenuItem separatorItem]];
+    }
+    NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:e.title
+                                                  action:@selector(selectHeadphoneModeAction:)
+                                           keyEquivalent:@""];
+    item.target = self;
+    item.tag = e.mode;
+    item.toolTip = e.tip;
+    item.state = (curMode == e.mode) ? NSControlStateValueOn : NSControlStateValueOff;
+    [menu addItem:item];
+  }
+
+  if (includeSeparatorsAndNote) {
+    [menu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem* noteItem = [[NSMenuItem alloc]
+        initWithTitle:@"Live Hardware Output Only — WAV Recordings Stay Speaker-Flat"
+               action:NULL
+        keyEquivalent:@""];
+    noteItem.enabled = NO;
+    [menu addItem:noteItem];
+  }
+}
+
+- (void)populateHeadphoneMenu:(NSMenu*)menu {
+  [menu removeAllItems];
+  menu.autoenablesItems = NO;
+  [self appendHeadphoneItemsToMenu:menu includeSeparatorsAndNote:YES];
+}
+
+- (void)updateHeadphoneToggleMenuItem {
+  if (!_appHeadphoneToggleItem) return;
+  const int curMode = _host ? _host->headphoneMode() : NAMRig::HeadphoneMonitor::kOff;
+  _appHeadphoneToggleItem.state =
+      (curMode != NAMRig::HeadphoneMonitor::kOff) ? NSControlStateValueOn : NSControlStateValueOff;
+  _appHeadphoneToggleItem.title = [NSString stringWithFormat:
+      @"A/B Toggle Headphone Mode (%s)",
+      NAMRig::HeadphoneMonitor::modeShortBadge(curMode)];
+}
+
+- (void)applyHeadphoneMode:(int)mode {
+  const int clamped = NAMRig::HeadphoneMonitor::clampMode(mode);
+  NSUserDefaults* defs = [NSUserDefaults standardUserDefaults];
+  if (clamped != NAMRig::HeadphoneMonitor::kOff) {
+    _lastActiveHeadphoneMode = clamped;
+    [defs setInteger:clamped forKey:@"AxeFXHeadphoneMonitorLastActiveMode"];
+  }
+  if (_host) {
+    _host->setHeadphoneMode(clamped);
+  }
+  [defs setInteger:clamped forKey:@"AxeFXHeadphoneMonitorMode"];
+  [self refreshAudioMenusAndTitle];
+}
+
+- (void)selectHeadphoneModeAction:(NSMenuItem*)sender {
+  [self applyHeadphoneMode:static_cast<int>(sender.tag)];
+}
+
+- (void)toggleHeadphoneModeABAction:(id)sender {
+  (void)sender;
+  const int curMode = _host ? _host->headphoneMode() : NAMRig::HeadphoneMonitor::kOff;
+  if (curMode != NAMRig::HeadphoneMonitor::kOff) {
+    _lastActiveHeadphoneMode = curMode;
+    [self applyHeadphoneMode:NAMRig::HeadphoneMonitor::kOff];
+  } else {
+    const int restore = (_lastActiveHeadphoneMode > NAMRig::HeadphoneMonitor::kOff &&
+                         _lastActiveHeadphoneMode < NAMRig::HeadphoneMonitor::kModeCount)
+        ? _lastActiveHeadphoneMode
+        : static_cast<int>(NAMRig::HeadphoneMonitor::kOpenBackNearfield);
+    [self applyHeadphoneMode:restore];
+  }
+}
+
 - (void)refreshAudioMenusAndTitle {
   if (_audioPopup) {
     [self populateAudioMenu:_audioPopup.menu includeTitleItem:YES];
@@ -3248,12 +3379,14 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
     const double sr = _host ? _host->sampleRate() : 48000.0;
     const uint32_t buf = _host ? _host->bufferSize() : 128u;
     const double ms = (sr > 0.0) ? (static_cast<double>(buf) / sr) * 1000.0 : 0.0;
+    const int hpMode = _host ? _host->headphoneMode() : 0;
     _audioPopup.toolTip = [NSString stringWithFormat:
-        @"Audio I/O & Engine Settings — Input: %s → Output: %s · %.1f kHz · %u samples (%.1f ms). "
-        @"Click to change input/output devices, input/output channels (Stereo Out), sample rate (kHz), buffer size, or interface input calibration (dBu).",
+        @"Audio I/O & Engine Settings — Input: %s → Output: %s · %.1f kHz · %u samples (%.1f ms) · Headphone Mode: %s. "
+        @"Click to change input/output devices, channels, sample rate, buffer size, input calibration (dBu), or Headphone Monitoring Mode (⌥⌘H).",
         _host ? _host->activeInputDeviceName().c_str() : "Default",
         _host ? _host->activeOutputDeviceName().c_str() : "Default",
-        sr / 1000.0, buf, ms];
+        sr / 1000.0, buf, ms,
+        NAMRig::HeadphoneMonitor::modeTitle(hpMode)];
   }
   if (_appAudioSubmenu) {
     [self populateAudioMenu:_appAudioSubmenu includeTitleItem:NO];
@@ -3261,18 +3394,26 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
   if (_appCalibrationSubmenu) {
     [self populateCalibrationMenu:_appCalibrationSubmenu];
   }
+  if (_appHeadphoneSubmenu) {
+    [self populateHeadphoneMenu:_appHeadphoneSubmenu];
+  }
+  [self updateHeadphoneToggleMenuItem];
   if (_host) {
     _host->updateMulticoreDisplay();
   }
 }
 
 - (void)menuNeedsUpdate:(NSMenu*)menu {
-  if (menu == _audioPopup.menu) {
+  if (menu == _appMenu) {
+    [self updateHeadphoneToggleMenuItem];
+  } else if (menu == _audioPopup.menu) {
     [self populateAudioMenu:menu includeTitleItem:YES];
   } else if (menu == _appAudioSubmenu) {
     [self populateAudioMenu:menu includeTitleItem:NO];
   } else if (menu == _appCalibrationSubmenu) {
     [self populateCalibrationMenu:menu];
+  } else if (menu == _appHeadphoneSubmenu) {
+    [self populateHeadphoneMenu:menu];
   } else if (menu == _mcPillMenu) {
     [self populateMulticoreMenu:menu];
   }
@@ -3471,6 +3612,9 @@ extern void openAICopilotInActiveRig();
   NSMenuItem* appItem = [[NSMenuItem alloc] init];
   [menu addItem:appItem];
   NSMenu* appMenu = [[NSMenu alloc] initWithTitle:@"Axe FX"];
+  appMenu.autoenablesItems = NO;
+  appMenu.delegate = self;
+  _appMenu = appMenu;
 
   NSMenuItem* audioMenuItem = [[NSMenuItem alloc] initWithTitle:@"Audio I/O & Device Setup"
                                                          action:NULL
@@ -3488,7 +3632,25 @@ extern void openAICopilotInActiveRig();
   calMenuItem.submenu = _appCalibrationSubmenu;
   [appMenu addItem:calMenuItem];
 
+  NSMenuItem* hpMenuItem = [[NSMenuItem alloc] initWithTitle:@"Headphone Monitoring Mode"
+                                                      action:NULL
+                                               keyEquivalent:@""];
+  _appHeadphoneSubmenu = [[NSMenu alloc] initWithTitle:@"Headphone Monitoring Mode"];
+  _appHeadphoneSubmenu.delegate = self;
+  hpMenuItem.submenu = _appHeadphoneSubmenu;
+  [appMenu addItem:hpMenuItem];
+
   [appMenu addItem:[NSMenuItem separatorItem]];
+
+  _appHeadphoneToggleItem = [[NSMenuItem alloc] initWithTitle:@"A/B Toggle Headphone Mode (Off)"
+                                                       action:@selector(toggleHeadphoneModeABAction:)
+                                                keyEquivalent:@"h"];
+  _appHeadphoneToggleItem.keyEquivalentModifierMask =
+      NSEventModifierFlagCommand | NSEventModifierFlagOption;
+  _appHeadphoneToggleItem.target = self;
+  _appHeadphoneToggleItem.toolTip =
+      @"Click-free live A/B toggle between Active Speakers (Off) and Headphone Monitoring Mode (⌥⌘H).";
+  [appMenu addItem:_appHeadphoneToggleItem];
 
   NSMenuItem* mcToggleItem = [[NSMenuItem alloc] initWithTitle:@"Toggle Multicore Pool (Wide / Legacy)"
                                                         action:@selector(toggleMulticorePoolAction:)
@@ -3811,6 +3973,21 @@ extern void openAICopilotInActiveRig();
   }
 
   _host = std::make_unique<StandaloneHost>();
+  {
+    NSUserDefaults* defs = [NSUserDefaults standardUserDefaults];
+    NSNumber* savedLastHp = [defs objectForKey:@"AxeFXHeadphoneMonitorLastActiveMode"];
+    _lastActiveHeadphoneMode = savedLastHp
+        ? NAMRig::HeadphoneMonitor::clampMode([savedLastHp intValue])
+        : static_cast<int>(NAMRig::HeadphoneMonitor::kOpenBackNearfield);
+    if (_lastActiveHeadphoneMode == NAMRig::HeadphoneMonitor::kOff) {
+      _lastActiveHeadphoneMode = NAMRig::HeadphoneMonitor::kOpenBackNearfield;
+    }
+    NSNumber* savedHp = [defs objectForKey:@"AxeFXHeadphoneMonitorMode"];
+    const int initialHp = savedHp
+        ? NAMRig::HeadphoneMonitor::clampMode([savedHp intValue])
+        : static_cast<int>(NAMRig::HeadphoneMonitor::kOff);
+    _host->setHeadphoneMode(initialHp);
+  }
   NSString* error = nil;
   if (!_host->start(_window, _pluginHostView, &error)) {
     NSAlert* alert = [[NSAlert alloc] init];

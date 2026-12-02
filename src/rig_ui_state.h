@@ -1467,6 +1467,68 @@ struct RigUIState {
     od.title = on ? @"OD \u25CF" : @"OD";
   }
 
+  bool isKnobIndexLit(size_t k) const {
+    switch (k) {
+      // Stereo Compressor (post-cab)
+      case 44: case 45: case 46:
+        return postCompressorEnabled >= 0.5f;
+      // Stereo Tape Delay
+      case 28: case 29: case 30: case 31:
+        return rackControls[(size_t)NAMRig::Rack::Delay] >= 0.5f;
+      // Studio Plate Reverb
+      case 32: case 33: case 34: case 35: case 36:
+        return rackControls[(size_t)NAMRig::Rack::Reverb] >= 0.5f;
+      // Spatial Acoustics
+      case 12: case 13:
+        return rackControls[(size_t)NAMRig::Rack::Spatial] >= 0.5f;
+      // Dynamic Power Stage
+      case 16: case 17: case 18: case 21:
+        return rackControls[(size_t)NAMRig::Rack::Power] >= 0.5f;
+      // Power Tube Character
+      case 37:
+        return rackControls[(size_t)NAMRig::Rack::PowerTube] >= 0.5f;
+      // Physical Speaker Emulation
+      case 22: case 23: case 24: case 25:
+        return rackControls[(size_t)NAMRig::Rack::Speaker] >= 0.5f;
+      // Dual-Cabinet Blend Console
+      case 8: case 9: case 10: case 26: case 27:
+        return rackControls[(size_t)NAMRig::Rack::CabConsole] >= 0.5f;
+      // Pre-Amp Compressor
+      case 3: case 42: case 43:
+        return compressorEnabled >= 0.5f;
+      // Pre-Amp EQ (Sculpt)
+      case 19: case 20: case 38:
+        return rackControls[(size_t)NAMRig::Rack::Sculpt] >= 0.5f;
+      // Pre-Amp Boost (Overdrive)
+      case 39: case 40: case 41: case 47:
+        return boostEnabled >= 0.5f;
+      // Drop Pitch Shaper
+      case 50: case 51:
+        return dropPitch != 0;
+      // HF Filter (Model Band Limit)
+      case 52: case 53:
+        return modelBandLimit;
+      default:
+        return true;
+    }
+  }
+
+  void updateKnobLitStates() {
+    auto applyLit = [](NSSlider* slider, NSTextField* label, bool lit) {
+      if (slider && [slider isKindOfClass:[RigKnob class]]) {
+        ((RigKnob*)slider).lit = lit ? YES : NO;
+      }
+      if (label) {
+        label.textColor = lit ? rigText() : rigDimText();
+      }
+    };
+    for (size_t k = 0; k < kRigKnobCount; ++k) {
+      const bool lit = isKnobIndexLit(k);
+      applyLit(knobs[k], valueLabels[k], lit);
+      applyLit(deckKnobs[k], deckValueLabels[k], lit);
+    }
+  }
+
   void refreshSpeakerVisualizer() {
     if (!speakerVisualizer) return;
     const float rawProfile = currentPortValueForSlot(42);
@@ -2626,6 +2688,7 @@ struct RigUIState {
           postCompressorButton.primary = enabled;
           postCompressorButton.needsDisplay = YES;
         }
+        updateKnobLitStates();
       };
       if ([NSThread isMainThread]) updatePostComp();
       else dispatch_async(dispatch_get_main_queue(), updatePostComp);
@@ -2646,6 +2709,7 @@ struct RigUIState {
           sculptVisualizer.needsDisplay = YES;
         }
         if (index == (size_t)NAMRig::Rack::Power) refreshSpeakerVisualizer();
+        updateKnobLitStates();
         RigButton* button = rackButtons[index];
         if (!button) return;
         const bool enabled = rackControls[index] >= 0.5f;
@@ -2673,6 +2737,7 @@ struct RigUIState {
           compressorButton.primary = enabled;
           compressorButton.needsDisplay = YES;
         }
+        updateKnobLitStates();
       };
       if ([NSThread isMainThread]) updateComp();
       else dispatch_async(dispatch_get_main_queue(), updateComp);
@@ -2693,6 +2758,7 @@ struct RigUIState {
           boostButton.primary = enabled;
           boostButton.needsDisplay = YES;
         }
+        updateKnobLitStates();
       };
       if ([NSThread isMainThread]) updateBoost();
       else dispatch_async(dispatch_get_main_queue(), updateBoost);
@@ -2748,6 +2814,7 @@ struct RigUIState {
           lbl.textColor = on ? [NSColor colorWithSRGBRed:0.30 green:0.90 blue:0.60 alpha:1.0]
                              : [NSColor colorWithWhite:0.55 alpha:1.0];
         }
+        updateKnobLitStates();
       };
       if ([NSThread isMainThread]) updateBandLimit();
       else dispatch_async(dispatch_get_main_queue(), updateBandLimit);
@@ -2771,6 +2838,7 @@ struct RigUIState {
         if (!alive || !*alive) return;
         dropPitch = st;
         for (NSPopUpButton* popup in dropPitchPopups) [popup selectItemWithTag:st];
+        updateKnobLitStates();
       };
       if ([NSThread isMainThread]) updateDrop();
       else dispatch_async(dispatch_get_main_queue(), updateDrop);

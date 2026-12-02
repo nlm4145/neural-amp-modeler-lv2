@@ -136,6 +136,7 @@ static NSString* const pedalDragType = @"com.axefx.pedal-slot";
 @property(nonatomic, strong) NSArray<NSView*>* knobGroups;
 @property(nonatomic, strong) NSMutableDictionary<NSString*, RigPanel*>* moduleRacks;
 @property(nonatomic, strong) RigPanel* powerTubeRack;
+@property(nonatomic, strong) RigPanel* speakerRack;
 @property(nonatomic, readwrite) NSInteger selectedStage;
 @property(nonatomic, copy, readwrite) NSString* selectedModule;
 @end
@@ -319,8 +320,8 @@ static NSString* const pedalDragType = @"com.axefx.pedal-slot";
     keys = @[@"main", @"power", @"transformer"];
     titles = @[@"Amplifier", @"Power Stage", @"Output Transformer"];
   } else if (stage == 3) {
-    keys = @[@"main", @"speaker", @"cablab"];
-    titles = @[@"Cabinet", @"Speaker Dynamics", @"Cabinet Blend"];
+    keys = @[@"main", @"cablab"];
+    titles = @[@"Cabinet", @"Cabinet Blend"];
   } else {
     keys = @[@"main", @"postcomp", @"delay", @"reverb", @"spatial"];
     titles = @[@"Master Output", @"Compressor", @"Delay", @"Reverb", @"Spatial"];
@@ -769,10 +770,11 @@ static NSString* const pedalDragType = @"com.axefx.pedal-slot";
                         info:@"Transformer profile, core behavior, voicing, passband filters, and advanced adjustment controls."];
   }
   if (cab.count == 2) {
-    [self modulePageForStage:3 key:@"speaker" title:@"Speaker Dynamics" rack:cab[0] rightRack:nil
-                        info:@"Speaker profile, cone drive, compression, thump, resonance, and reactive-load response."];
-    [self modulePageForStage:3 key:@"cablab" title:@"Cabinet Blend" rack:cab[1] rightRack:nil
-                        info:@"Cab A/B levels, phase alignment, polarity, and low/high cuts. Cabinet model and Loudness dropdowns remain on the main Cabinet page."];
+    self.speakerRack = cab[0];
+    NSView* page = [self modulePageForStage:3 key:@"cablab" title:@"Cabinet Blend" rack:cab[1] rightRack:nil
+        info:@"Physical speaker emulation, Cab A/B levels, phase alignment, polarity, low/high cuts, and parametric Pin EQ."];
+    [self place:self.speakerRack parent:page x:0 y:48 w:1472 h:186];
+    [self place:cab[1] parent:page x:0 y:246 w:1472 h:456];
   }
   if (post.count == 4) {
     [self modulePageForStage:4 key:@"postcomp" title:@"Stereo Compressor" rack:post[0] rightRack:nil
@@ -836,8 +838,8 @@ static NSString* const pedalDragType = @"com.axefx.pedal-slot";
     keys = @[@"main", @"power", @"transformer"];
   } else {
     heading = @"CAB PROCESSING";
-    titles = @[@"Cabinet", @"Speaker Dynamics", @"Cabinet Blend"];
-    keys = @[@"main", @"speaker", @"cablab"];
+    titles = @[@"Cabinet", @"Cabinet Blend"];
+    keys = @[@"main", @"cablab"];
   }
   [self label:heading parent:strip x:22 y:16 w:250 size:11 weight:NSFontWeightBold color:rigDimText()];
   [self label:@"Relevant processing, right where you need it." parent:strip x:22 y:38 w:270 size:11 weight:NSFontWeightRegular color:rigDimText()];
@@ -876,8 +878,8 @@ static NSString* const pedalDragType = @"com.axefx.pedal-slot";
 
 - (void)selectModule:(NSString*)key {
   if (!key.length) return;
-  // Keep old navigation requests working without a second visible entry.
-  if ([key isEqualToString:@"align"]) key = @"cablab";
+  // Keep old navigation requests working without separate visible entries.
+  if ([key isEqualToString:@"align"] || [key isEqualToString:@"speaker"]) key = @"cablab";
   if ([key isEqualToString:@"main"]) {
     [self selectStage:self.selectedStage];
     return;
@@ -911,14 +913,19 @@ static NSString* const pedalDragType = @"com.axefx.pedal-slot";
     NSString* key = self.selectedModule;
     RigPanel* rack = self.moduleRacks[key];
     if (rack) {
-      BOOL bottomNavigation = [@[@"power", @"transformer", @"speaker", @"cablab"] containsObject:key];
-      [self place:rack parent:self.pages[key] x:bottomNavigation ? 0 : 236 y:48
-                 w:bottomNavigation ? ([key isEqualToString:@"power"] ? 888 : 1472)
-                                    : ([key isEqualToString:@"power"] ? 824 : 1236)
-                 h:bottomNavigation ? 654 : 746];
-      if ([key isEqualToString:@"power"] && self.powerTubeRack) {
-        [self place:self.powerTubeRack parent:self.pages[key] x:bottomNavigation ? 904 : 1076 y:48
-                   w:bottomNavigation ? 568 : 396 h:bottomNavigation ? 654 : 746];
+      if ([key isEqualToString:@"cablab"] && self.speakerRack) {
+        [self place:self.speakerRack parent:self.pages[key] x:0 y:48 w:1472 h:186];
+        [self place:rack parent:self.pages[key] x:0 y:246 w:1472 h:456];
+      } else {
+        BOOL bottomNavigation = [@[@"power", @"transformer", @"cablab"] containsObject:key];
+        [self place:rack parent:self.pages[key] x:bottomNavigation ? 0 : 236 y:48
+                   w:bottomNavigation ? ([key isEqualToString:@"power"] ? 888 : 1472)
+                                      : ([key isEqualToString:@"power"] ? 824 : 1236)
+                   h:bottomNavigation ? 654 : 746];
+        if ([key isEqualToString:@"power"] && self.powerTubeRack) {
+          [self place:self.powerTubeRack parent:self.pages[key] x:bottomNavigation ? 904 : 1076 y:48
+                     w:bottomNavigation ? 568 : 396 h:bottomNavigation ? 654 : 746];
+        }
       }
     }
   }

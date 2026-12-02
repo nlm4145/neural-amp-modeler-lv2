@@ -1917,9 +1917,17 @@ static double copilotParseClock(NSString* text) {
         _state->updateControl(NAMRig::kSpatialCenterBlendPort, NAMRig::kSpatialCenterBlendDefault);
       }
       NSString* spkBKey = [NSString stringWithFormat:@"%u", NAMRig::kSpeakerProfileBPort];
-      if ([spec[@"key"] isEqualToString:@"speaker"] && !values[spkBKey]) {
-        _state->sendControl(NAMRig::kSpeakerProfileBPort, NAMRig::kSpeakerProfileBDefault);
-        _state->updateControl(NAMRig::kSpeakerProfileBPort, NAMRig::kSpeakerProfileBDefault);
+      if ([spec[@"key"] isEqualToString:@"speaker"]) {
+        if (!values[spkBKey]) {
+          _state->sendControl(NAMRig::kSpeakerProfileBPort, NAMRig::kSpeakerProfileBDefault);
+          _state->updateControl(NAMRig::kSpeakerProfileBPort, NAMRig::kSpeakerProfileBDefault);
+        }
+        for (uint32_t i = 0; i < NAMRig::kPinEqPanePorts; ++i) {
+          const uint32_t port = NAMRig::pinEqPort(NAMRig::PinEqPane::Speaker, 0, 0) + i;
+          const float defVal = NAMRig::pinEqDefault(port);
+          _state->sendControl(port, defVal);
+          _state->updateControl(port, defVal);
+        }
       }
       if ([spec[@"key"] isEqualToString:@"cab_console"]) {
         for (uint32_t consolePort : {NAMRig::kCabLowCutSlopePort, NAMRig::kCabHighCutSlopePort,
@@ -6559,7 +6567,9 @@ static void addLowerStudioDeck(RigUIState* state,
 
   // 1. Physical Speaker Emulation (4 knobs: 22, 23, 24, 25 + profile popup port 42)
   {
-    RigPanel* rack = addStudioRackSection(row2, @"PHYSICAL SPEAKER EMULATION", @"CONE DYNAMICS & REACTIVE LOAD", emeraldColor, state, NAMRig::Rack::Speaker);
+    RigPanel* rack = addStudioRackSection(row2, @"PHYSICAL SPEAKER EMULATION",
+        @"Physical voice-coil excursion limits, cone breakup, and nonlinear thump",
+        emeraldColor, state, NAMRig::Rack::Speaker);
     [row2 addArrangedSubview:rack];
 
     NSPopUpButton* deckSpkr = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
@@ -6582,10 +6592,14 @@ static void addLowerStudioDeck(RigUIState* state,
     deckSpkr.target = state->uiController;
     deckSpkr.action = @selector(speakerProfileChanged:);
     deckSpkr.translatesAutoresizingMaskIntoConstraints = NO;
+    [deckSpkr setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                      forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [deckSpkr setContentHuggingPriority:NSLayoutPriorityDefaultLow
+                         forOrientation:NSLayoutConstraintOrientationHorizontal];
     [deckSpkr selectItemAtIndex:0];
     deckSpkr.toolTip = deckSpkr.selectedItem.toolTip;
     [rack addSubview:deckSpkr];
-    [[deckSpkr.topAnchor constraintEqualToAnchor:rack.topAnchor constant:40] setActive:YES];
+    [[deckSpkr.topAnchor constraintEqualToAnchor:rack.topAnchor constant:38] setActive:YES];
     [[deckSpkr.leadingAnchor constraintEqualToAnchor:rack.leadingAnchor constant:14] setActive:YES];
     [[deckSpkr.heightAnchor constraintEqualToConstant:26] setActive:YES];
     state->deckSpeakerProfilePopup = deckSpkr;
@@ -6595,8 +6609,8 @@ static void addLowerStudioDeck(RigUIState* state,
         [NSFont systemFontOfSize:10.5 weight:NSFontWeightMedium], rigDimText(), NSTextAlignmentRight);
     cabBSpkLabel.translatesAutoresizingMaskIntoConstraints = NO;
     [[cabBSpkLabel.centerYAnchor constraintEqualToAnchor:deckSpkr.centerYAnchor] setActive:YES];
-    [[cabBSpkLabel.leadingAnchor constraintEqualToAnchor:deckSpkr.trailingAnchor constant:8] setActive:YES];
-    [[cabBSpkLabel.widthAnchor constraintEqualToConstant:40] setActive:YES];
+    [[cabBSpkLabel.leadingAnchor constraintEqualToAnchor:deckSpkr.trailingAnchor constant:12] setActive:YES];
+    [[cabBSpkLabel.widthAnchor constraintEqualToConstant:42] setActive:YES];
 
     NSPopUpButton* deckSpkrB = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     [deckSpkrB addItemsWithTitles:@[@"Captured / Off", @"Auto", @"Resistive", @"Open Back",
@@ -6621,10 +6635,27 @@ static void addLowerStudioDeck(RigUIState* state,
     [rack addSubview:deckSpkrB];
     [[deckSpkrB.centerYAnchor constraintEqualToAnchor:deckSpkr.centerYAnchor] setActive:YES];
     [[deckSpkrB.leadingAnchor constraintEqualToAnchor:cabBSpkLabel.trailingAnchor constant:4] setActive:YES];
-    [[deckSpkrB.trailingAnchor constraintEqualToAnchor:rack.trailingAnchor constant:-14] setActive:YES];
-    [[deckSpkrB.widthAnchor constraintEqualToConstant:142] setActive:YES];
+    [[deckSpkrB.widthAnchor constraintEqualToConstant:156] setActive:YES];
     [[deckSpkrB.heightAnchor constraintEqualToConstant:26] setActive:YES];
     state->deckSpeakerBProfilePopup = deckSpkrB;
+
+    NSTextField* spkrPresetLbl = addLabel(rack, @"PRESET", NSZeroRect,
+        [NSFont systemFontOfSize:9.5 weight:NSFontWeightSemibold], rigDimText(), NSTextAlignmentRight);
+    rigApplyTracking(spkrPresetLbl, 0.8);
+    spkrPresetLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    [[spkrPresetLbl.centerYAnchor constraintEqualToAnchor:deckSpkr.centerYAnchor] setActive:YES];
+    [[spkrPresetLbl.leadingAnchor constraintEqualToAnchor:deckSpkrB.trailingAnchor constant:16] setActive:YES];
+    [[spkrPresetLbl.widthAnchor constraintEqualToConstant:50] setActive:YES];
+
+    NSArray<NSString*>* spkrPresetTitles = @[@"PUNCHY 4x12", @"VINTAGE OPEN", @"HEAVY THUMP", @"FLAT BYPASS"];
+    NSPopUpButton* spkrPresets = addSlotPresetDropdown(
+        rack, state, @"speaker", @"Physical Speaker Emulation",
+        @[@42, @43, @44, @45, @46, @(NAMRig::kSpeakerProfileBPort)],
+        spkrPresetTitles, @selector(applySpeakerPreset:));
+    [[spkrPresets.centerYAnchor constraintEqualToAnchor:deckSpkr.centerYAnchor] setActive:YES];
+    [[spkrPresets.leadingAnchor constraintEqualToAnchor:spkrPresetLbl.trailingAnchor constant:6] setActive:YES];
+    [[spkrPresets.trailingAnchor constraintEqualToAnchor:rack.trailingAnchor constant:-14] setActive:YES];
+    [[spkrPresets.widthAnchor constraintEqualToAnchor:deckSpkr.widthAnchor] setActive:YES];
 
     NSStackView* kr = [[NSStackView alloc] initWithFrame:NSZeroRect];
     kr.orientation = NSUserInterfaceLayoutOrientationHorizontal;
@@ -6632,64 +6663,16 @@ static void addLowerStudioDeck(RigUIState* state,
     kr.spacing = 6.0;
     kr.translatesAutoresizingMaskIntoConstraints = NO;
     [rack addSubview:kr];
-    [[kr.topAnchor constraintEqualToAnchor:deckSpkr.bottomAnchor constant:8] setActive:YES];
+    [[kr.topAnchor constraintEqualToAnchor:deckSpkr.bottomAnchor constant:6] setActive:YES];
     [[kr.leadingAnchor constraintEqualToAnchor:rack.leadingAnchor constant:10] setActive:YES];
     [[kr.trailingAnchor constraintEqualToAnchor:rack.trailingAnchor constant:-10] setActive:YES];
     [[kr.heightAnchor constraintEqualToConstant:108] setActive:YES];
+    [[kr.bottomAnchor constraintLessThanOrEqualToAnchor:rack.bottomAnchor constant:-8] setActive:YES];
 
     const size_t spkrK[4] = {22, 23, 24, 25};
     for (size_t idx : spkrK) {
       [kr addArrangedSubview:addDeckKnobCell(kr, state, idx, mins, maxes, knobNames, knobDescriptions)];
     }
-
-    NSView* card = [[NSView alloc] initWithFrame:NSZeroRect];
-    card.translatesAutoresizingMaskIntoConstraints = NO;
-    styleStudioCard(card);
-    [rack addSubview:card];
-    [[card.topAnchor constraintEqualToAnchor:kr.bottomAnchor constant:10] setActive:YES];
-    [[card.leadingAnchor constraintEqualToAnchor:rack.leadingAnchor constant:12] setActive:YES];
-    [[card.trailingAnchor constraintEqualToAnchor:rack.trailingAnchor constant:-12] setActive:YES];
-    [[card.bottomAnchor constraintEqualToAnchor:rack.bottomAnchor constant:-12] setActive:YES];
-
-    NSTextField* desc = addLabel(card, @"Physical voice-coil excursion limits, cone breakup, and nonlinear thump.",
-                                 NSZeroRect, [NSFont systemFontOfSize:9.5 weight:NSFontWeightRegular],
-                                 rigDimText(), NSTextAlignmentLeft);
-    desc.translatesAutoresizingMaskIntoConstraints = NO;
-    [[desc.topAnchor constraintEqualToAnchor:card.topAnchor constant:8] setActive:YES];
-    [[desc.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:10] setActive:YES];
-    [[desc.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-10] setActive:YES];
-
-    NSStackView* chips = [[NSStackView alloc] initWithFrame:NSZeroRect];
-    chips.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-    chips.distribution = NSStackViewDistributionFillEqually;
-    chips.spacing = 6.0;
-    chips.translatesAutoresizingMaskIntoConstraints = NO;
-    [card addSubview:chips];
-    [[chips.topAnchor constraintEqualToAnchor:desc.bottomAnchor constant:6] setActive:YES];
-    [[chips.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:10] setActive:YES];
-    [[chips.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-10] setActive:YES];
-    [[chips.heightAnchor constraintEqualToConstant:20] setActive:YES];
-
-    NSArray<NSString*>* spkrPresetTitles = @[@"PUNCHY 4x12", @"VINTAGE OPEN", @"HEAVY THUMP", @"FLAT BYPASS"];
-    addSlotPresetDropdown(chips, state, @"speaker", @"Physical Speaker Emulation",
-                          [@[@42, @43, @44, @45, @46, @(NAMRig::kSpeakerProfileBPort)]
-                              arrayByAddingObjectsFromArray:pinEqPorts(NAMRig::PinEqPane::Speaker)],
-                          spkrPresetTitles, @selector(applySpeakerPreset:));
-
-    NAMSpeakerDynamicsVisualizer* spkVis = [[NAMSpeakerDynamicsVisualizer alloc] initWithFrame:NSZeroRect];
-    spkVis.translatesAutoresizingMaskIntoConstraints = NO;
-    spkVis.drive = 25.0f;
-    spkVis.comp = 25.0f;
-    spkVis.thump = 50.0f;
-    spkVis.resonance = 50.0f;
-    state->speakerVisualizer = spkVis;
-    state->refreshSpeakerVisualizer();
-    installPinEditor(state, spkVis.pinEditor);
-    [card addSubview:spkVis];
-    [[spkVis.topAnchor constraintEqualToAnchor:chips.bottomAnchor constant:8] setActive:YES];
-    [[spkVis.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:10] setActive:YES];
-    [[spkVis.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-10] setActive:YES];
-    [[spkVis.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-8] setActive:YES];
   }
 
   // 2. Dual-Cabinet Blend Console (5 knobs: 8, 26, 27, 9, 10)
@@ -8319,6 +8302,7 @@ LV2UI_Handle instantiate(const LV2UI_Descriptor*,
       if (!state->knobs[k] && state->deckKnobs[k]) state->knobs[k] = state->deckKnobs[k];
       if (!state->valueLabels[k] && state->deckValueLabels[k]) state->valueLabels[k] = state->deckValueLabels[k];
     }
+    state->updateKnobLitStates();
 
     rigInstallGraphControls(state);
     state->hfFilterPresetPopup = addSlotPresetDropdown(

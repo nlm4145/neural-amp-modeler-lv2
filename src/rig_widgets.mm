@@ -23,6 +23,20 @@
   NSTrackingArea* _hoverArea;
 }
 
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    _lit = YES;
+  }
+  return self;
+}
+
+- (instancetype)initWithCoder:(NSCoder*)coder {
+  if ((self = [super initWithCoder:coder])) {
+    _lit = YES;
+  }
+  return self;
+}
+
 - (BOOL)isFlipped { return NO; }
 - (BOOL)acceptsFirstMouse:(NSEvent*)event { return YES; }
 - (NSSize)intrinsicContentSize { return NSMakeSize(64, 64); }
@@ -93,6 +107,12 @@
   self.needsDisplay = YES;
 }
 
+- (void)setLit:(BOOL)lit {
+  if (_lit == lit) return;
+  _lit = lit;
+  self.needsDisplay = YES;
+}
+
 RigKnobColorStyle rigKnobColorStyleForPort(uint32_t port) {
   switch (port) {
     case 22: // Amp Drive
@@ -103,6 +123,11 @@ RigKnobColorStyle rigKnobColorStyleForPort(uint32_t port) {
     case 41: // Master
     case 43: // Speaker Drive
     case 45: // Speaker Thump
+    case 82: // Mid Push
+    case 179: // OD Drive
+    case 180: // OD Tone
+    case 181: // OD Level
+    case 190: // OD Tight
       return RigKnobColorStyleWarm;
     case 15: // Gate
     case 23: // Release
@@ -113,6 +138,11 @@ RigKnobColorStyle rigKnobColorStyleForPort(uint32_t port) {
     case 44: // Speaker Comp
     case 46: // Speaker Resonance
     case 81: // Power Tube Character
+    case 182: // Pre-Comp Attack
+    case 183: // Pre-Comp Release
+    case 186: // Post-Comp Amount
+    case 187: // Post-Comp Attack
+    case 188: // Post-Comp Release
       return RigKnobColorStyleDynamics;
     case 32: // Width
     case 33: // Room
@@ -138,75 +168,140 @@ RigKnobColorStyle rigKnobColorStyleForPort(uint32_t port) {
   const double range = self.maxValue - self.minValue;
   double t = range > 0.0 ? (self.doubleValue - self.minValue) / range : 0.0;
   t = t < 0.0 ? 0.0 : (t > 1.0 ? 1.0 : t);
+  const CGFloat tf = (CGFloat)t;
 
-  NSColor* lowColor = nil;
-  NSColor* highColor = nil;
-  switch (self.colorStyle) {
-    case RigKnobColorStyleWarm:
-      lowColor = [NSColor colorWithSRGBRed:0.96 green:0.68 blue:0.18 alpha:1.0];
-      highColor = [NSColor colorWithSRGBRed:1.00 green:0.35 blue:0.10 alpha:1.0];
-      break;
-    case RigKnobColorStyleSpatial:
-      lowColor = [NSColor colorWithSRGBRed:0.66 green:0.42 blue:0.98 alpha:1.0];
-      highColor = [NSColor colorWithSRGBRed:0.94 green:0.38 blue:0.90 alpha:1.0];
-      break;
-    case RigKnobColorStyleDynamics:
-      lowColor = [NSColor colorWithSRGBRed:0.20 green:0.86 blue:0.55 alpha:1.0];
-      highColor = [NSColor colorWithSRGBRed:0.15 green:0.92 blue:0.82 alpha:1.0];
-      break;
-    case RigKnobColorStyleDefault:
-    default:
-      lowColor = [NSColor colorWithSRGBRed:0.22 green:0.72 blue:0.98 alpha:1.0];
-      highColor = [NSColor colorWithSRGBRed:0.30 green:0.88 blue:1.00 alpha:1.0];
-      break;
-  }
-  NSColor* valueColor = [lowColor blendedColorWithFraction:(CGFloat)t ofColor:highColor];
-  if (_hovered) {
-    valueColor = [valueColor blendedColorWithFraction:0.20 ofColor:NSColor.whiteColor];
-  }
+  // Unified yellow -> orange -> red gradient for all lit knobs.
+  NSColor* lowColor = [NSColor colorWithSRGBRed:0.98 green:0.84 blue:0.16 alpha:1.0];
+  NSColor* midColor = [NSColor colorWithSRGBRed:1.00 green:0.48 blue:0.10 alpha:1.0];
+  NSColor* highColor = [NSColor colorWithSRGBRed:0.96 green:0.16 blue:0.14 alpha:1.0];
+
+  auto colorAtFraction = [&](CGFloat pos) -> NSColor* {
+    const CGFloat p = pos < 0.0 ? 0.0 : (pos > 1.0 ? 1.0 : pos);
+    NSColor* col = (p < 0.5)
+        ? [lowColor blendedColorWithFraction:p * 2.0 ofColor:midColor]
+        : [midColor blendedColorWithFraction:(p - 0.5) * 2.0 ofColor:highColor];
+    if (_hovered) {
+      col = [col blendedColorWithFraction:0.16 ofColor:NSColor.whiteColor];
+    }
+    return col;
+  };
+
+  NSColor* valueColor = colorAtFraction(tf);
   const CGFloat arcRadius = side * 0.5 - 4.0;
-  const CGFloat valueAngle = 225.0 - 270.0 * (CGFloat)t;
+  const CGFloat valueAngle = 225.0 - 270.0 * tf;
 
   NSBezierPath* track = [NSBezierPath bezierPath];
   [track appendBezierPathWithArcWithCenter:c radius:arcRadius
                                 startAngle:225.0 endAngle:-45.0 clockwise:YES];
   track.lineWidth = 3.0;
   track.lineCapStyle = NSLineCapStyleRound;
-  [[NSColor colorWithWhite:1.0 alpha:_hovered ? 0.15 : 0.10] setStroke];
+  if (_lit) {
+    [[NSColor colorWithWhite:1.0 alpha:_hovered ? 0.16 : 0.10] setStroke];
+  } else {
+    [[NSColor colorWithWhite:1.0 alpha:_hovered ? 0.12 : 0.07] setStroke];
+  }
   [track stroke];
 
-  // Two passes read as a glow without a (costly) layer shadow.
   if (t > 0.001) {
-    NSBezierPath* arc = [NSBezierPath bezierPath];
-    [arc appendBezierPathWithArcWithCenter:c radius:arcRadius
-                                startAngle:225.0 endAngle:valueAngle clockwise:YES];
-    arc.lineCapStyle = NSLineCapStyleRound;
-    arc.lineWidth = 5.0;
-    [[valueColor colorWithAlphaComponent:0.16] setStroke];
-    [arc stroke];
-    arc.lineWidth = 2.5;
-    [valueColor setStroke];
-    [arc stroke];
+    if (_lit) {
+      // Swept 3-stop gradient along the active arc + intensity-scaled glow.
+      const int segments = std::max(8, (int)std::ceil(t * 36.0));
+      const CGFloat glowAlpha = 0.12 + 0.18 * tf;
+      const CGFloat startRad = 225.0 * M_PI / 180.0;
+      const CGFloat endRad = valueAngle * M_PI / 180.0;
+
+      // Soft outer glow pass (scales with value).
+      for (int i = 0; i < segments; ++i) {
+        const CGFloat u0 = tf * (CGFloat)i / (CGFloat)segments;
+        const CGFloat u1 = tf * (CGFloat)(i + 1) / (CGFloat)segments;
+        const CGFloat a0 = 225.0 - 270.0 * u0;
+        const CGFloat a1 = (i + 1 < segments) ? (225.0 - 270.0 * u1 - 0.4) : valueAngle;
+        NSColor* segCol = colorAtFraction((u0 + u1) * 0.5);
+        NSBezierPath* seg = [NSBezierPath bezierPath];
+        [seg appendBezierPathWithArcWithCenter:c radius:arcRadius
+                                    startAngle:a0 endAngle:a1 clockwise:YES];
+        seg.lineCapStyle = NSLineCapStyleButt;
+        seg.lineWidth = 5.5;
+        [[segCol colorWithAlphaComponent:glowAlpha] setStroke];
+        [seg stroke];
+      }
+
+      // Crisp swept gradient arc pass.
+      for (int i = 0; i < segments; ++i) {
+        const CGFloat u0 = tf * (CGFloat)i / (CGFloat)segments;
+        const CGFloat u1 = tf * (CGFloat)(i + 1) / (CGFloat)segments;
+        const CGFloat a0 = 225.0 - 270.0 * u0;
+        const CGFloat a1 = (i + 1 < segments) ? (225.0 - 270.0 * u1 - 0.5) : valueAngle;
+        NSColor* segCol = colorAtFraction((u0 + u1) * 0.5);
+        NSBezierPath* seg = [NSBezierPath bezierPath];
+        [seg appendBezierPathWithArcWithCenter:c radius:arcRadius
+                                    startAngle:a0 endAngle:a1 clockwise:YES];
+        seg.lineCapStyle = NSLineCapStyleButt;
+        seg.lineWidth = 2.8;
+        [segCol setStroke];
+        [seg stroke];
+      }
+
+      // Smooth rounded endcaps at start (lowColor) and current value (valueColor).
+      const CGFloat capR = 1.4;
+      NSPoint pStart = NSMakePoint(c.x + std::cos(startRad) * arcRadius,
+                                   c.y + std::sin(startRad) * arcRadius);
+      NSPoint pEnd = NSMakePoint(c.x + std::cos(endRad) * arcRadius,
+                                 c.y + std::sin(endRad) * arcRadius);
+      [colorAtFraction(0.0) setFill];
+      [[NSBezierPath bezierPathWithOvalInRect:
+          NSMakeRect(pStart.x - capR, pStart.y - capR, capR * 2.0, capR * 2.0)] fill];
+      [valueColor setFill];
+      [[NSBezierPath bezierPathWithOvalInRect:
+          NSMakeRect(pEnd.x - capR, pEnd.y - capR, capR * 2.0, capR * 2.0)] fill];
+    } else {
+      // Unlit card: muted neutral position indicator with no colored glow.
+      NSBezierPath* arc = [NSBezierPath bezierPath];
+      [arc appendBezierPathWithArcWithCenter:c radius:arcRadius
+                                  startAngle:225.0 endAngle:valueAngle clockwise:YES];
+      arc.lineCapStyle = NSLineCapStyleRound;
+      arc.lineWidth = 2.0;
+      [[NSColor colorWithWhite:0.55 alpha:_hovered ? 0.36 : 0.24] setStroke];
+      [arc stroke];
+    }
   }
 
   const CGFloat faceRadius = side * 0.5 - 10.0;
   NSRect faceRect = NSMakeRect(c.x - faceRadius, c.y - faceRadius,
                                faceRadius * 2.0, faceRadius * 2.0);
   NSBezierPath* face = [NSBezierPath bezierPathWithOvalInRect:faceRect];
-  NSGradient* g = [[NSGradient alloc]
-      initWithStartingColor:[NSColor colorWithSRGBRed:0.098 green:0.106 blue:0.137 alpha:1.0]
-                endingColor:[NSColor colorWithSRGBRed:0.212 green:0.227 blue:0.278 alpha:1.0]];
+  NSColor* faceBottom = nil;
+  NSColor* faceTop = nil;
+  if (_lit) {
+    NSColor* baseBottom = [NSColor colorWithSRGBRed:0.088 green:0.096 blue:0.125 alpha:1.0];
+    NSColor* baseTop = [NSColor colorWithSRGBRed:0.195 green:0.210 blue:0.258 alpha:1.0];
+    faceBottom = [baseBottom blendedColorWithFraction:0.04 + 0.12 * tf ofColor:lowColor];
+    faceTop = [baseTop blendedColorWithFraction:0.06 + 0.28 * tf ofColor:valueColor];
+  } else {
+    faceBottom = [NSColor colorWithSRGBRed:0.082 green:0.086 blue:0.104 alpha:1.0];
+    faceTop = [NSColor colorWithSRGBRed:0.145 green:0.152 blue:0.180 alpha:1.0];
+  }
+  NSGradient* g = [[NSGradient alloc] initWithStartingColor:faceBottom endingColor:faceTop];
   [g drawInBezierPath:face angle:90.0];
   face.lineWidth = 1.0;
-  [(_hovered ? [valueColor colorWithAlphaComponent:0.45]
-             : [NSColor colorWithWhite:0.0 alpha:0.55]) setStroke];
+  if (_lit) {
+    [[valueColor colorWithAlphaComponent:_hovered ? (0.45 + 0.30 * tf) : (0.14 + 0.34 * tf)] setStroke];
+  } else {
+    [(_hovered ? [NSColor colorWithWhite:1.0 alpha:0.22]
+               : [NSColor colorWithWhite:0.0 alpha:0.55]) setStroke];
+  }
   [face stroke];
 
   NSBezierPath* sheen = [NSBezierPath bezierPath];
   [sheen appendBezierPathWithArcWithCenter:c radius:faceRadius - 1.0
                                 startAngle:35.0 endAngle:145.0 clockwise:NO];
   sheen.lineWidth = 1.0;
-  [[NSColor colorWithWhite:1.0 alpha:0.10] setStroke];
+  if (_lit) {
+    [[[NSColor.whiteColor blendedColorWithFraction:0.35 * tf ofColor:valueColor]
+        colorWithAlphaComponent:0.12 + 0.10 * tf] setStroke];
+  } else {
+    [[NSColor colorWithWhite:1.0 alpha:0.05] setStroke];
+  }
   [sheen stroke];
 
   const double rad = valueAngle * M_PI / 180.0;
@@ -217,7 +312,11 @@ RigKnobColorStyle rigKnobColorStyleForPort(uint32_t port) {
                                    c.y + std::sin(rad) * (faceRadius - 3.5))];
   pointer.lineWidth = 2.5;
   pointer.lineCapStyle = NSLineCapStyleRound;
-  [rigText() setStroke];
+  if (_lit) {
+    [[rigText() blendedColorWithFraction:0.30 * tf ofColor:valueColor] setStroke];
+  } else {
+    [[NSColor colorWithWhite:0.65 alpha:_hovered ? 0.62 : 0.42] setStroke];
+  }
   [pointer stroke];
 }
 @end
@@ -1943,21 +2042,12 @@ NSPoint boostFrequencyPoint(NAMBoostVisualizer* v, double hz) {
     _cabBActive = NO;
     _profileB = NAMRig::SpeakerDynamics::kCaptured;
     self.toolTip = @"Quiet-signal response of the speaker load (resonance, voice-coil rise, thump) including the power amp's damping. Cone compression and drive react to level and are not drawn.";
-    _pinEditor = [[NAMPinEQEditor alloc] initWithPane:NAMRig::PinEqPane::Speaker
-        accent:[NSColor colorWithSRGBRed:0.25 green:0.88 blue:0.70 alpha:1.0]];
-    __weak NAMInteractiveGraph* weakSelf = self;
-    _pinEditor.baseResponseDb = ^double(double hz) { return [weakSelf responseDbAtFrequency:hz]; };
-    [self addSubview:_pinEditor];
   }
   return self;
 }
 - (NSRect)plotRect {
   const NSRect r = self.bounds;
   return NSMakeRect(24.0, 16.0, r.size.width - 40.0, r.size.height - 40.0);
-}
-- (void)layout {
-  [super layout];
-  _pinEditor.frame = NSInsetRect([self plotRect], -kPinEditorInset, -kPinEditorInset);
 }
 - (BOOL)isFlipped { return NO; }
 - (void)setDrive:(float)v { _drive = v; self.needsDisplay = YES; }
@@ -2003,8 +2093,6 @@ NSPoint boostFrequencyPoint(NAMBoostVisualizer* v, double hz) {
   NSSize ssz = [stat sizeWithAttributes:statAttrs];
   [stat drawAtPoint:NSMakePoint(r.size.width - 14 - ssz.width, r.size.height - 18) withAttributes:statAttrs];
 
-  // The DSP's own load filters (speaker_dynamics.h) on the pin editor's axes:
-  // log frequency 20 Hz..20 kHz, +/-18 dB.
   const NSRect plot = [self plotRect];
   const CGFloat leftM = NSMinX(plot), pw = plot.size.width;
 
@@ -2017,14 +2105,27 @@ NSPoint boostFrequencyPoint(NAMBoostVisualizer* v, double hz) {
   [[NSColor colorWithSRGBRed:0.22 green:0.25 blue:0.32 alpha:0.6] setStroke];
   [zero stroke];
 
+  const int n = std::max(48, (int)(pw / 2.0));
+  NSBezierPath* mainCurve = [NSBezierPath bezierPath];
+  for (int i = 0; i <= n; ++i) {
+    const double t = (double)i / n;
+    const double hz = 20.0 * std::pow(1000.0, t);
+    const double dbA = [self responseDbAtFrequency:hz];
+    const NSPoint p = NSMakePoint(leftM + t * pw, pinPlotY(plot, dbA));
+    if (i == 0) [mainCurve moveToPoint:p];
+    else [mainCurve lineToPoint:p];
+  }
+  mainCurve.lineWidth = 1.8;
+  mainCurve.lineJoinStyle = NSLineJoinStyleRound;
+  [[NSColor colorWithSRGBRed:0.25 green:0.88 blue:0.70 alpha:0.92] setStroke];
+  [mainCurve stroke];
+
   if (splitActive) {
     NSBezierPath* cabBCurve = [NSBezierPath bezierPath];
-    const int n = std::max(48, (int)(pw / 2.0));
     for (int i = 0; i <= n; ++i) {
       const double t = (double)i / n;
       const double hz = 20.0 * std::pow(1000.0, t);
-      const double pinDb = [_pinEditor responseDbAtFrequency:hz] - [self responseDbAtFrequency:hz];
-      const double dbB = NAMRig::SpeakerDynamics::responseDb(_profileB, hz, kPinPlotRate, _thump, _resonance, _damping) + pinDb;
+      const double dbB = NAMRig::SpeakerDynamics::responseDb(_profileB, hz, kPinPlotRate, _thump, _resonance, _damping);
       const NSPoint p = NSMakePoint(leftM + t * pw, pinPlotY(plot, dbB));
       if (i == 0) [cabBCurve moveToPoint:p];
       else [cabBCurve lineToPoint:p];
