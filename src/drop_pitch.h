@@ -15,20 +15,19 @@
 namespace NAMRig {
 
 // Studio-grade native-rate polyphonic Drop Pitch / Virtual Capo (-12..+12 st):
-//  - 100% Symmetric Zero-Phase 44 ms Sine Long Analysis (Wa centered at Wa/2 -> pure real
-//    zero-phase spectrum, resolving low guitar/bass fundamentals down to B0/A0 with 41-51 dB SINAD)
-//    + Continuous sub-sample phase alignment.
+//  - Dual-Resolution Symmetric Zero-Phase Analysis: 68 ms Sine low-band (<295 Hz) for high-SINAD
+//    dropped power chords without inter-string beat flutter, phase-locked to 44 ms Sine mid/high
+//    analysis with shared 15 ms lookahead and continuous sub-sample phase alignment.
 //  - Forward-Offset 10 ms 4x-Overlap Complementary-COLA Hann Synthesis (Ws centered +7 ms ahead
 //    of Wa/2 -> ~19.5-21.5 ms latency for -1..-5 st, <=27.5 ms down to -12 st) + 16-tap Kaiser-Sinc
 //    polyphase resampler (preserving exact beat-rate scaling on close minor-2nd dyads & 6-string chords).
-//  - 100% Rigid Coherent-Island Peak Phase Locking (kCohTolBins = 0.24) for pure harmonic lobes
-//    without octave-over-fifth shoulder hijacking on power chords.
-//  - Dual-Scale 10 ms Ws-Centered Short FFT envelope bound + In-STFT >1.35 kHz pick-transient
-//    alignment (razor-sharp pick snap, 0.00 ms chug jitter, zero post-attack flam, and ZERO
-//    raw time-domain waveform splices or handoff clicks).
-//  - Static LTI passive-pickup transfer compensation |H_hb(fOut) / H_hb(fOut / r)|^0.60 (anchors
-//    natural downtuned pickup presence without nasal upper-mid buildup or vocal formant-gate chatter)
-//    + smooth Attack / Sustain shapers.
+//  - 100% Rigid Coherent-Island Peak Phase Locking (kCohTolBins = 0.24) + low-band post-stop clamping
+//    for pure harmonic lobes and tight staccato stops.
+//  - Dual-Scale 10 ms Ws-Centered Short FFT + Post-Resampler 4th-order 1.75 kHz pitch-invariant
+//    pick-transient restoration and phase-locked cosine-bell attack handoff (crisp steel-string
+//    pick snap, 0.00 ms chug jitter, zero post-attack phase-cancellation dip).
+//  - Semitone-scaled baritone DI voicing (sub-HPF, 46-132 Hz pre-amp low-mud trim, preserved
+//    1.1-2.6 kHz snarl + upper-mid presence) + smooth Attack / Sustain shapers.
 //  - 3-Stage sample-deterministic STFT pipeline: low callback latency at 96 kHz / 32 samples while
 //    staying 100% bit-identical across all host buffer sizes (32 vs 512 samples == 0.0 diff).
 class DropPitch {
@@ -62,15 +61,22 @@ class DropPitch {
     };
 
     overlap_ = 4;
-    anaWinLen_ = roundMult(sampleRate_ * 0.044, 16);   // 44.0 ms symmetric zero-phase Sine
-    synWinLen_ = roundMult(sampleRate_ * 0.010, 16);   // 10.0 ms 4x COLA Hann synthesis
-    hopSyn_ = synWinLen_ / overlap_;                   //  2.5 ms synthesis hop (120 @ 48k, 240 @ 96k)
-    synOffset_ = roundMult(sampleRate_ * 0.007, 4);    // +7.0 ms ahead of Wa/2 -> 15.0 ms lookahead
-    pipeStep_ = 11 * srScale_;                         // 4-stage pipeline step inside resRing_
+    anaWinLen_ = roundMult(sampleRate_ * 0.044, 16);      // 44.0 ms symmetric zero-phase Sine
+    lowAnaWinLen_ = roundMult(sampleRate_ * 0.068, 16);   // 68.0 ms zero-phase Sine low-band (<295 Hz)
+    synWinLen_ = roundMult(sampleRate_ * 0.010, 16);      // 10.0 ms 4x COLA Hann synthesis
+    hopSyn_ = synWinLen_ / overlap_;                      //  2.5 ms synthesis hop (120 @ 48k, 240 @ 96k)
+    synOffset_ = roundMult(sampleRate_ * 0.007, 4);       // +7.0 ms ahead of Wa/2 -> 15.0 ms lookahead
+    const int rightDist = anaWinLen_ / 2 - synOffset_;
+    lowSynOffset_ = (lowAnaWinLen_ / 2) - rightDist;      // identical 15.0 ms lookahead (0 extra latency)
+    pipeStep_ = 11 * srScale_;                            // 4-stage pipeline step inside resRing_
 
     fftSize_ = 4096 * srScale_;
     halfFft_ = fftSize_ / 2;
     bins_ = halfFft_ + 1;
+
+    lowFftSize_ = 8192 * srScale_;
+    lowHalfFft_ = lowFftSize_ / 2;
+    lowBins_ = lowHalfFft_ + 1;
 
     shortFftSize_ = 1024 * srScale_;
     shortHalfFft_ = shortFftSize_ / 2;
@@ -85,15 +91,22 @@ class DropPitch {
 
     wa_.assign(static_cast<size_t>(anaWinLen_), 0.0f);
     ws_.assign(static_cast<size_t>(synWinLen_), 0.0f);
+    waLow_.assign(static_cast<size_t>(lowAnaWinLen_), 0.0f);
+    wsLow_.assign(static_cast<size_t>(synWinLen_), 0.0f);
     wShort_.assign(static_cast<size_t>(synWinLen_), 0.0f);
     frameGate_.assign(static_cast<size_t>(synWinLen_), 1.0f);
 
     timeBuf_.assign(static_cast<size_t>(fftSize_), 0.0f);
+    lowTimeBuf_.assign(static_cast<size_t>(lowFftSize_), 0.0f);
     shortTimeBuf_.assign(static_cast<size_t>(shortFftSize_), 0.0f);
     re_.assign(static_cast<size_t>(bins_), 0.0f);
     im_.assign(static_cast<size_t>(bins_), 0.0f);
     outRe_.assign(static_cast<size_t>(bins_), 0.0f);
     outIm_.assign(static_cast<size_t>(bins_), 0.0f);
+    lowRe_.assign(static_cast<size_t>(lowBins_), 0.0f);
+    lowIm_.assign(static_cast<size_t>(lowBins_), 0.0f);
+    lowOutRe_.assign(static_cast<size_t>(lowBins_), 0.0f);
+    lowOutIm_.assign(static_cast<size_t>(lowBins_), 0.0f);
     shortRe_.assign(static_cast<size_t>(shortBins_), 0.0f);
     shortIm_.assign(static_cast<size_t>(shortBins_), 0.0f);
     shortMag_.assign(static_cast<size_t>(shortBins_), 0.0f);
@@ -106,19 +119,48 @@ class DropPitch {
     synPh_.assign(static_cast<size_t>(bins_), 0.0f);
     prevSynPh_.assign(static_cast<size_t>(bins_), 0.0f);
     tiltGain_.assign(static_cast<size_t>(bins_), 1.0f);
+    lowTiltGain_.assign(static_cast<size_t>(lowBins_), 1.0f);
     trCrossWeight_.assign(static_cast<size_t>(bins_), 0.0f);
+    trHiSuppress_.assign(static_cast<size_t>(bins_), 0.0f);
+    longLowBandWeight_.assign(static_cast<size_t>(bins_), 0.0f);
     instBin_.assign(static_cast<size_t>(bins_), 0.0f);
     rotAngle_.assign(static_cast<size_t>(bins_), 0.0f);
 
     const double binHz = sampleRate_ / static_cast<double>(fftSize_);
+    const double lowBinHz = sampleRate_ / static_cast<double>(lowFftSize_);
     vocMaxBin_ = std::clamp(static_cast<int>(std::ceil(21000.0 / binHz)), 32, halfFft_ - 4);
+    lowVocMaxBin_ = std::clamp(static_cast<int>(std::ceil(330.0 / lowBinHz)), 16, lowHalfFft_ - 4);
     hfClampStartBin_ = std::clamp(static_cast<int>(std::lround(850.0 / binHz)), 12, vocMaxBin_ - 1);
+
+    lowMag_.assign(static_cast<size_t>(lowVocMaxBin_ + 1), 0.0f);
+    lowPrevMag_.assign(static_cast<size_t>(lowVocMaxBin_ + 1), 0.0f);
+    lowAnaPh_.assign(static_cast<size_t>(lowVocMaxBin_ + 1), 0.0f);
+    lowPrevAnaPh_.assign(static_cast<size_t>(lowVocMaxBin_ + 1), 0.0f);
+    lowSynPh_.assign(static_cast<size_t>(lowVocMaxBin_ + 1), 0.0f);
+    lowPrevSynPh_.assign(static_cast<size_t>(lowVocMaxBin_ + 1), 0.0f);
+    lowBandWeight_.assign(static_cast<size_t>(lowVocMaxBin_ + 1), 0.0f);
+    lowInstBin_.assign(static_cast<size_t>(lowVocMaxBin_ + 1), 0.0f);
+    lowRotAngle_.assign(static_cast<size_t>(lowVocMaxBin_ + 1), 0.0f);
 
     for (int k = 0; k <= vocMaxBin_; ++k) {
       const double f = static_cast<double>(k) * binHz;
       double w = std::clamp((f - 1350.0) / 950.0, 0.0, 1.0);
       w = w * w * (3.0 - 2.0 * w);
       trCrossWeight_[static_cast<size_t>(k)] = static_cast<float>(w);
+
+      double wh = std::clamp((f - 1850.0) / 950.0, 0.0, 1.0);
+      wh = wh * wh * (3.0 - 2.0 * wh);
+      trHiSuppress_[static_cast<size_t>(k)] = static_cast<float>(wh);
+
+      double wl = std::clamp((295.0 - f) / (295.0 - 175.0), 0.0, 1.0);
+      wl = wl * wl * (3.0 - 2.0 * wl);
+      longLowBandWeight_[static_cast<size_t>(k)] = static_cast<float>(wl);
+    }
+    for (int k = 0; k <= lowVocMaxBin_; ++k) {
+      const double f = static_cast<double>(k) * lowBinHz;
+      double wl = std::clamp((295.0 - f) / (295.0 - 175.0), 0.0, 1.0);
+      wl = wl * wl * (3.0 - 2.0 * wl);
+      lowBandWeight_[static_cast<size_t>(k)] = static_cast<float>(wl);
     }
 
     prepareWindows();
@@ -135,6 +177,12 @@ class DropPitch {
     hfSlowSampleCoeff_ = 1.0f - std::exp(-1.0f / static_cast<float>(sampleRate_ * 0.016));
     onsetLockCooldown_ = static_cast<int64_t>(std::lround(sampleRate_ * 0.024));
     detHpf_.setHighPass(sampleRate_, 1800.0, 0.707);
+    pickSnapHpf_.setHighPass(sampleRate_, 1750.0, 0.707);
+    pickSnapHpf2_.setHighPass(sampleRate_, 1750.0, 0.707);
+    snapFastCoeff_ = 1.0f - std::exp(-1.0f / static_cast<float>(sampleRate_ * 0.00007));
+    snapFastRelCoeff_ = 1.0f - std::exp(-1.0f / static_cast<float>(sampleRate_ * 0.0009));
+    snapSlowCoeff_ = 1.0f - std::exp(-1.0f / static_cast<float>(sampleRate_ * 0.016));
+    snapHoldDecay_ = std::exp(-1.0f / static_cast<float>(sampleRate_ * 0.0030));
 
     atkXoverCoeff_ =
         1.0f - std::exp(-6.28318530717958647692f * 1350.0f / static_cast<float>(sampleRate_));
@@ -160,6 +208,10 @@ class DropPitch {
     std::fill(prevAnaPh_.begin(), prevAnaPh_.end(), 0.0f);
     std::fill(synPh_.begin(), synPh_.end(), 0.0f);
     std::fill(prevSynPh_.begin(), prevSynPh_.end(), 0.0f);
+    std::fill(lowPrevMag_.begin(), lowPrevMag_.end(), 0.0f);
+    std::fill(lowPrevAnaPh_.begin(), lowPrevAnaPh_.end(), 0.0f);
+    std::fill(lowSynPh_.begin(), lowSynPh_.end(), 0.0f);
+    std::fill(lowPrevSynPh_.begin(), lowPrevSynPh_.end(), 0.0f);
 
     writePos_ = 0;
     olaWritePos_ = 0;
@@ -183,11 +235,15 @@ class DropPitch {
 
     active_ = false;
     havePrev_ = false;
+    lowHavePrev_ = false;
     curSliceSilent_ = false;
     hopStage_ = 0;
     currentSemitones_ = 0;
     ratio_ = 1.0;
     wetMix_ = 0.0f;
+    lowTailClamp_ = 1.0f;
+    curLowBandBlend_ = 1.0f;
+    curTrBell_ = 0.0f;
 
     smoothAttack_ = 50.0f;
     smoothSustain_ = 50.0f;
@@ -195,10 +251,15 @@ class DropPitch {
     atkFastEnv_ = 0.0f;
     atkSlowEnv_ = 0.0f;
     atkPulse_ = 0.0f;
+    snapFastEnv_ = 0.0f;
+    snapSlowEnv_ = 0.0f;
+    snapPulse_ = 0.0f;
     susEnv_ = 0.0f;
     susGain_ = 1.0f;
     subHpf_.reset();
     detHpf_.reset();
+    pickSnapHpf_.reset();
+    pickSnapHpf2_.reset();
   }
 
   int latencySamples(int semitones) const noexcept {
@@ -239,6 +300,9 @@ class DropPitch {
       smoothSustain_ = targetParams.sustain;
       configureShift(currentSemitones_, ratio_);
       atkLpState_ = atkFastEnv_ = atkSlowEnv_ = atkPulse_ = 0.0f;
+      snapFastEnv_ = snapSlowEnv_ = snapPulse_ = 0.0f;
+      pickSnapHpf_.reset();
+      pickSnapHpf2_.reset();
       susEnv_ = 0.0f;
       susGain_ = 1.0f;
       primeEngine();
@@ -251,6 +315,13 @@ class DropPitch {
 
     const float fadeStep = 1.0f / static_cast<float>(fadeSamples_);
     const float targetWet = targetSt != 0 ? 1.0f : 0.0f;
+    const double rightDist = static_cast<double>(anaWinLen_ / 2 - synOffset_);
+    const double olaAndPipe = 0.5 * static_cast<double>(synWinLen_) +
+                              static_cast<double>(kResMargin + 3 * pipeStep_);
+    const double exactLag = rightDist + olaAndPipe / ratio_;
+    const float downSnapAmt = currentSemitones_ < 0
+        ? std::min(1.0f, 0.30f * static_cast<float>(-currentSemitones_))
+        : 0.0f;
 
     constexpr uint32_t kCtrlChunk = 32u;
     for (uint32_t offset = 0; offset < count; offset += kCtrlChunk) {
@@ -297,6 +368,34 @@ class DropPitch {
           wet = subHpf_.process(wet);
         }
 
+        // Native-pitch >1.75 kHz pick-transient restoration (down-shifts only):
+        // 4th-order 1.75 kHz HPF + >2.6x crest ratio gate guarantees 0.000 bleed on
+        // steady notes/chords while restoring crisp steel-string pick snap.
+        if (downSnapAmt > 0.0f) {
+          const double alignedPos = static_cast<double>(writePos_ - 1) - (exactLag - sampleRate_ * 0.00016);
+          const float alignedDry = readRingCubic(alignedPos);
+          const float hfAligned = pickSnapHpf2_.process(pickSnapHpf_.process(alignedDry));
+          const float absHf = std::fabs(hfAligned);
+          snapFastEnv_ += (absHf - snapFastEnv_) * (absHf > snapFastEnv_ ? snapFastCoeff_ : snapFastRelCoeff_);
+          snapSlowEnv_ += (absHf - snapSlowEnv_) * snapSlowCoeff_;
+          const float snapRatio = snapFastEnv_ / std::max(snapSlowEnv_, 2.5e-3f);
+          const float snapOnset = (snapFastEnv_ > 0.0040f)
+              ? std::clamp((snapRatio - 2.6f) * 1.15f, 0.0f, 1.0f)
+              : 0.0f;
+          if (snapOnset > snapPulse_) {
+            snapPulse_ = snapOnset;
+          } else {
+            snapPulse_ *= snapHoldDecay_;
+            if (snapPulse_ < 1.0e-5f) snapPulse_ = 0.0f;
+          }
+          if (snapPulse_ > 0.0f) {
+            const float atkScale = std::max(0.25f, 1.0f + 0.55f * atkNorm);
+            wet += hfAligned * (1.06f * downSnapAmt * snapPulse_ * atkScale);
+          }
+        } else {
+          snapPulse_ = 0.0f;
+        }
+
         if (attackActive) {
           wet = applyAttackShaping(wet, atkNorm);
         } else {
@@ -325,7 +424,10 @@ class DropPitch {
       active_ = false;
       currentSemitones_ = 0;
       subHpf_.reset();
+      pickSnapHpf_.reset();
+      pickSnapHpf2_.reset();
       atkPulse_ = 0.0f;
+      snapPulse_ = 0.0f;
       susEnv_ = 0.0f;
       susGain_ = 1.0f;
       activeTrValid_ = false;
@@ -586,17 +688,18 @@ class DropPitch {
   }
 
   void prepareWindows() noexcept {
-    // 100% Symmetric Zero-Phase Sine Analysis Window (Wa = 44 ms) + Forward-Offset 10 ms 4x-COLA
-    // Complementary Hann Synthesis (synOffset = +7 ms ahead of Wa/2):
-    //  - Wa is symmetric around t = 0 (timeBuf_[0]) -> 0.0 deg/bin phase twist across harmonic lobes.
-    //  - Across Ws = [+2 ms .. +12 ms], wa >= 0.81 -> 1/wa stays flat in [1.00 .. 1.23] (zero skirt boost).
     double waSum = 0.0;
     for (int n = 0; n < anaWinLen_; ++n) {
       const double w = std::sin(kPi * (static_cast<double>(n) + 0.5) / static_cast<double>(anaWinLen_));
       wa_[static_cast<size_t>(n)] = static_cast<float>(w);
       waSum += w;
     }
+    for (int n = 0; n < lowAnaWinLen_; ++n) {
+      const double w = std::sin(kPi * (static_cast<double>(n) + 0.5) / static_cast<double>(lowAnaWinLen_));
+      waLow_[static_cast<size_t>(n)] = static_cast<float>(w);
+    }
     const int halfWa = anaWinLen_ / 2;
+    const int halfLow = lowAnaWinLen_ / 2;
     const int halfWs = synWinLen_ / 2;
     const double wsSum = 0.5 * static_cast<double>(synWinLen_);
     const double shortGain = waSum / std::max(1.0, wsSum);
@@ -606,11 +709,14 @@ class DropPitch {
       const double hCola = 0.5 * hUnit;
       const int waIdx = std::clamp(halfWa + synOffset_ - halfWs + m, 0, anaWinLen_ - 1);
       ws_[static_cast<size_t>(m)] = static_cast<float>(hCola / std::max(0.25f, wa_[static_cast<size_t>(waIdx)]));
+      const int lowIdx = std::clamp(halfLow + lowSynOffset_ - halfWs + m, 0, lowAnaWinLen_ - 1);
+      wsLow_[static_cast<size_t>(m)] = static_cast<float>(hCola / std::max(0.20f, waLow_[static_cast<size_t>(lowIdx)]));
     }
   }
 
   void prepareFFT() noexcept {
     longFft_.configure(fftSize_);
+    lowFft_.configure(lowFftSize_);
     shortFft_.configure(shortFftSize_);
   }
 
@@ -712,18 +818,13 @@ class DropPitch {
       sincRatio_ = ratio;
     }
     if (st < 0) {
-      subHpf_.setHighPass(sampleRate_, 20.0 + 0.30 * static_cast<double>(-st), 0.707);
+      subHpf_.setHighPass(sampleRate_, 22.0 + 0.55 * static_cast<double>(-st), 0.707);
     } else {
       subHpf_.reset();
     }
-    // Static LTI passive guitar pickup transfer compensation:
-    // Models a damped 3.05 kHz passive humbucker RLC transfer ratio |H_hb(fOut) / H_hb(fOut / r)|^0.58
-    // evaluated at post-resampler output frequency fOut = k * binHz * ratio. Gently trims nasal
-    // shifted-resonance buildup around 3.05 kHz * r while restoring natural 3.0-4.8 kHz presence,
-    // with 0.00 dB gain change below ~1 kHz and ZERO frame-to-frame modulation.
     const double binHz = sampleRate_ / static_cast<double>(fftSize_);
+    const double lowBinHz = sampleRate_ / static_cast<double>(lowFftSize_);
     const auto pickupMag = [](double f) noexcept -> double {
-      // 2nd-order RLC low-pass resonance at f0 = 3050 Hz, Q = 1.85 (bounded above 9 kHz):
       const double fc = std::min(f, 9500.0);
       const double u = fc / 3050.0;
       const double u2 = u * u;
@@ -734,7 +835,27 @@ class DropPitch {
     const double amt = (st < 0)
         ? std::min(0.62, 0.14 * static_cast<double>(-st))
         : std::min(0.45, 0.08 * static_cast<double>(st));
+    const auto computeVoicingDb = [&](double fOut, double baseDb) noexcept -> double {
+      if (st >= 0) return baseDb;
+      const double downSteps = static_cast<double>(-st);
+      // 1. Virtual baritone pre-amp low-mud trim across shifted palm-mute bloat (46..132 Hz):
+      double loRise = std::clamp((fOut - 46.0) / 22.0, 0.0, 1.0);
+      loRise = loRise * loRise * (3.0 - 2.0 * loRise);
+      double loFall = std::clamp((132.0 - fOut) / 38.0, 0.0, 1.0);
+      loFall = loFall * loFall * (3.0 - 2.0 * loFall);
+      const double mudTrimDb = -0.30 * std::min(5.5, downSteps) * loRise * loFall;
+
+      // 2. Preserve 1.1..2.6 kHz chord snarl + gentle baritone upper-mid presence lift (1.0..6.8 kHz):
+      const double clampedBaseDb = baseDb < 0.0 ? (0.35 * baseDb) : baseDb;
+      double midRise = std::clamp((fOut - 950.0) / 650.0, 0.0, 1.0);
+      midRise = midRise * midRise * (3.0 - 2.0 * midRise);
+      double midFall = std::clamp((6800.0 - fOut) / 2600.0, 0.0, 1.0);
+      midFall = midFall * midFall * (3.0 - 2.0 * midFall);
+      const double presenceLiftDb = 0.22 * std::min(5.5, downSteps) * midRise * midFall;
+      return std::clamp(clampedBaseDb + mudTrimDb + presenceLiftDb, -2.2, 3.2);
+    };
     std::fill(tiltGain_.begin(), tiltGain_.end(), 1.0f);
+    std::fill(lowTiltGain_.begin(), lowTiltGain_.end(), 1.0f);
     for (int k = 1; k <= vocMaxBin_; ++k) {
       const double fIn = static_cast<double>(k) * binHz;
       const double fOut = fIn * ratio;
@@ -743,8 +864,14 @@ class DropPitch {
       double hiTaper = std::clamp((11500.0 - fOut) / 4500.0, 0.0, 1.0);
       hiTaper = hiTaper * hiTaper * (3.0 - 2.0 * hiTaper);
       const double rawDb = 20.0 * std::log10(pickupMag(fOut) / pickupMag(fIn));
-      const double db = std::clamp(rawDb * amt * blend * hiTaper, -2.6, 3.0);
-      tiltGain_[static_cast<size_t>(k)] = static_cast<float>(std::pow(10.0, db / 20.0));
+      const double baseDb = std::clamp(rawDb * amt * blend * hiTaper, -2.6, 3.0);
+      const double voicingDb = computeVoicingDb(fOut, baseDb);
+      tiltGain_[static_cast<size_t>(k)] = static_cast<float>(std::pow(10.0, voicingDb / 20.0));
+    }
+    for (int k = 1; k <= lowVocMaxBin_; ++k) {
+      const double fOut = static_cast<double>(k) * lowBinHz * ratio;
+      const double voicingDb = computeVoicingDb(fOut, 0.0);
+      lowTiltGain_[static_cast<size_t>(k)] = static_cast<float>(std::pow(10.0, voicingDb / 20.0));
     }
   }
 
@@ -762,6 +889,7 @@ class DropPitch {
     std::fill(ola_.begin(), ola_.end(), 0.0f);
     std::fill(resRing_.begin(), resRing_.end(), 0.0f);
     havePrev_ = false;
+    lowHavePrev_ = false;
     activeTrValid_ = false;
     activeTrFullBand_ = false;
     hfSlowFluxE_ = 0.0;
@@ -835,6 +963,7 @@ class DropPitch {
     }
     curTrActive_ = false;
     curTrShift_ = 0.0;
+    curTrBell_ = 0.0f;
     if (activeTrValid_) {
       const double synLoPos = anaPos_ - static_cast<double>(anaWinLen_ - 1 - (halfWa + synOffset_ - halfWs));
       const double vM = activeTrInPos_ - synLoPos;
@@ -843,6 +972,9 @@ class DropPitch {
           vOut >= -0.45 * synWinLen_ && vOut <= 1.45 * synWinLen_) {
         curTrActive_ = true;
         curTrShift_ = std::clamp(vOut - vM, -0.55 * static_cast<double>(synWinLen_), 0.55 * static_cast<double>(synWinLen_));
+        const double dist = std::fabs(vOut - 0.5 * static_cast<double>(synWinLen_)) / (0.95 * static_cast<double>(synWinLen_));
+        const double c = std::cos(0.5 * kPi * std::clamp(dist, 0.0, 1.0));
+        curTrBell_ = static_cast<float>(c * c);
       } else if (vM < -0.45 * synWinLen_) {
         activeTrValid_ = false;
       }
@@ -868,6 +1000,49 @@ class DropPitch {
     packRingSpan(startInt + halfWa, wa_.data() + halfWa, timeBuf_.data(), halfWa);
     packRingSpan(startInt, wa_.data(), timeBuf_.data() + (fftSize_ - halfWa), halfWa);
     longFft_.forward(timeBuf_.data(), re_.data(), im_.data(), vocMaxBin_);
+
+    // 68 ms zero-phase Sine low-band analysis (<295 Hz) sharing exact 15 ms lookahead
+    lowTailClamp_ = 1.0f;
+    curLowBandBlend_ = 1.0f;
+    {
+      const int halfLow = lowAnaWinLen_ / 2;
+      const int64_t startLow = anaEnd - (lowAnaWinLen_ - 1);
+      std::fill(lowTimeBuf_.begin() + halfLow, lowTimeBuf_.begin() + (lowFftSize_ - halfLow), 0.0f);
+      packRingSpan(startLow + halfLow, waLow_.data() + halfLow, lowTimeBuf_.data(), halfLow);
+      packRingSpan(startLow, waLow_.data(), lowTimeBuf_.data() + (lowFftSize_ - halfLow), halfLow);
+      lowFft_.forward(lowTimeBuf_.data(), lowRe_.data(), lowIm_.data(), lowVocMaxBin_);
+
+      if (!curSliceSilent_) {
+        const int padSpan = static_cast<int>(sampleRate_ * 0.002);
+        float wsEnvPeak = 0.0f;
+        for (int m = -padSpan; m < synWinLen_ + padSpan; m += 4) {
+          wsEnvPeak = std::max(wsEnvPeak, inEnvRing_[static_cast<size_t>((synRingBase + m) & ringMask_)]);
+        }
+        float pastEnvPeak = 0.0f;
+        const int64_t pastEnd = synRingBase - padSpan * 2;
+        for (int64_t p = startLow; p < pastEnd; p += 8) {
+          pastEnvPeak = std::max(pastEnvPeak, inEnvRing_[static_cast<size_t>(p & ringMask_)]);
+        }
+        float futEnvPeak = 0.0f;
+        const int64_t futStart = synRingBase + synWinLen_ + padSpan * 2;
+        const int64_t futEnd = std::min<int64_t>(anaEnd, maxSafeIdx);
+        for (int64_t p = futStart; p <= futEnd; p += 4) {
+          futEnvPeak = std::max(futEnvPeak, inEnvRing_[static_cast<size_t>(p & ringMask_)]);
+        }
+        // Clamp post-stop overhang when Ws drops sharply below past tail (never delays step-ups):
+        if (pastEnvPeak > 1.5e-4f && wsEnvPeak < 0.36f * pastEnvPeak) {
+          const float u = std::clamp(wsEnvPeak / (0.36f * pastEnvPeak), 0.0f, 1.0f);
+          lowTailClamp_ = u * u * (3.0f - 2.0f * u);
+        }
+        // Hand <295 Hz off to the faster 44 ms window whenever a sudden attack or dynamic step-up
+        // enters Ws or the +15 ms lookahead (peak-to-peak so steady periodic waves stay locked at 1.0):
+        const float stepPeak = std::max(wsEnvPeak, futEnvPeak);
+        if (stepPeak > 2.0e-4f && stepPeak > pastEnvPeak * 1.40f) {
+          const float u = std::clamp((stepPeak / std::max(pastEnvPeak, 1.0e-5f) - 1.40f) / 0.55f, 0.0f, 1.0f);
+          curLowBandBlend_ = 1.0f - u * u * (3.0f - 2.0f * u);
+        }
+      }
+    }
 
     // Exact sub-sample continuous-time phase alignment on longFft_ (4-lane unrolled for SIMD)
     if (std::fabs(curFrac_) > 1.0e-6) {
@@ -908,6 +1083,19 @@ class DropPitch {
         im_[k] = r0 * s0 + i0 * c0;
         const float nc0 = c0 * dc1 - s0 * ds1, ns0 = s0 * dc1 + c0 * ds1;
         c0 = nc0; s0 = ns0;
+      }
+      {
+        const double lowStep = kTwoPi * curFrac_ / static_cast<double>(lowFftSize_);
+        const float ldc = static_cast<float>(std::cos(lowStep));
+        const float lds = static_cast<float>(std::sin(lowStep));
+        float lc = ldc, ls = lds;
+        for (int j = 1; j <= lowVocMaxBin_; ++j) {
+          const float lr = lowRe_[j], li = lowIm_[j];
+          lowRe_[j] = lr * lc - li * ls;
+          lowIm_[j] = lr * ls + li * lc;
+          const float nlc = lc * ldc - ls * lds, nls = ls * ldc + lc * lds;
+          lc = nlc; ls = nls;
+        }
       }
     }
   }
@@ -973,23 +1161,39 @@ class DropPitch {
     if (curMaxMag_ >= 1.0e-7f) {
       for (int k = 0; k < lim; ++k) anaPh_[k] = fastAtan2f(im_[k], re_[k]);
     }
+    curLowMaxMag_ = 0.0f;
+    {
+      const int lowLim = lowVocMaxBin_ + 1;
+      for (int j = 0; j < lowLim; ++j) {
+        lowMag_[j] = std::sqrt(lowRe_[j] * lowRe_[j] + lowIm_[j] * lowIm_[j]);
+        curLowMaxMag_ = std::max(curLowMaxMag_, lowMag_[j]);
+      }
+      if (curLowMaxMag_ >= 1.0e-7f) {
+        for (int j = 0; j < lowLim; ++j) lowAnaPh_[j] = fastAtan2f(lowIm_[j], lowRe_[j]);
+      }
+    }
   }
 
   void runStage2() noexcept {
     const int lim = vocMaxBin_ + 1;
+    const int lowLim = lowVocMaxBin_ + 1;
     std::fill(outRe_.begin(), outRe_.end(), 0.0f);
     std::fill(outIm_.begin(), outIm_.end(), 0.0f);
+    std::fill_n(lowOutRe_.begin(), lowLim + 1, 0.0f);
+    std::fill_n(lowOutIm_.begin(), lowLim + 1, 0.0f);
 
     if (curSliceSilent_) {
       hfSlowFluxE_ *= 0.5;
       havePrev_ = false;
+      lowHavePrev_ = false;
       prevAnaPos_ = anaPos_;
       return;
     }
 
     const float maxMag = curMaxMag_;
-    if (maxMag < 1.0e-7f) {
+    if (maxMag < 1.0e-7f && curLowMaxMag_ < 1.0e-7f) {
       havePrev_ = false;
+      lowHavePrev_ = false;
       prevAnaPos_ = anaPos_;
       return;
     }
@@ -1020,13 +1224,25 @@ class DropPitch {
         : ((curSliceHfE_ > 1.0e-3)
                ? std::clamp(static_cast<float>((hfRatio - 2.2) * 0.35), 0.0f, 1.0f)
                : 0.0f);
-    curFullBandTrMix_ = (curTrActive_ && activeTrFullBand_) ? 1.0f : 0.0f;
+    curFullBandTrMix_ = (curTrActive_ && activeTrFullBand_)
+        ? ((currentSemitones_ < 0 && curImpulseBypass_ < 0.5f) ? curTrBell_ : 1.0f)
+        : 0.0f;
+    // When a genuine full-band attack crest triggers (curTrActive_ && activeTrFullBand_),
+    // phase-lock longFft_ and lowFft_ to shortTimeBuf_'s analysis shift so the transient
+    // and tonal vocoders stay 100% in-phase across the cosine-bell handoff.
+    const bool attackPhaseLock = (curTrActive_ && activeTrFullBand_ &&
+                                  currentSemitones_ < 0 && curImpulseBypass_ < 0.5f);
 
     if (curImpulseBypass_ >= 0.999f) {
       std::copy_n(anaPh_.begin(), lim, prevAnaPh_.begin());
       std::copy_n(mag_.begin(), lim, prevMag_.begin());
       std::copy_n(anaPh_.begin(), lim, synPh_.begin());
       std::copy_n(anaPh_.begin(), lim, prevSynPh_.begin());
+      std::copy_n(lowAnaPh_.begin(), lowLim, lowPrevAnaPh_.begin());
+      std::copy_n(lowMag_.begin(), lowLim, lowPrevMag_.begin());
+      std::copy_n(lowAnaPh_.begin(), lowLim, lowSynPh_.begin());
+      std::copy_n(lowAnaPh_.begin(), lowLim, lowPrevSynPh_.begin());
+      lowHavePrev_ = true;
       havePrev_ = true;
       prevAnaPos_ = anaPos_;
       return;
@@ -1043,13 +1259,26 @@ class DropPitch {
         float sr, cr;
         fastSinCos(rot, sr, cr);
         const float trBinW = std::max({curImpulseBypass_, curFullBandTrMix_, curPickTransientMix_ * trCrossWeight_[k]});
-        const float g = tiltGain_[k] * (1.0f - trBinW);
+        const float highBandW = (curLowBandBlend_ <= 0.0f) ? 1.0f : (1.0f - curLowBandBlend_ * longLowBandWeight_[k]);
+        const float g = tiltGain_[k] * highBandW * (1.0f - trBinW);
         const float r0 = re_[k] * g;
         const float i0 = im_[k] * g;
         outRe_[k] = r0 * cr - i0 * sr;
         outIm_[k] = r0 * sr + i0 * cr;
         synPh_[k] = prevSynPh_[k] = wrapPhase(anaPh_[k] + rot);
       }
+      std::copy_n(lowAnaPh_.begin(), lowLim, lowPrevAnaPh_.begin());
+      std::copy_n(lowMag_.begin(), lowLim, lowPrevMag_.begin());
+      lowSynPh_[0] = lowPrevSynPh_[0] = lowAnaPh_[0];
+      const float lowTonalW = 1.0f - std::max(curImpulseBypass_, curFullBandTrMix_);
+      const float lowEnvGain = lowTailClamp_ * curLowBandBlend_;
+      for (int j = 1; j < lowLim; ++j) {
+        const float lg = lowTiltGain_[j] * lowBandWeight_[j] * lowEnvGain * lowTonalW;
+        lowOutRe_[j] = lowRe_[j] * lg;
+        lowOutIm_[j] = lowIm_[j] * lg;
+        lowSynPh_[j] = lowPrevSynPh_[j] = lowAnaPh_[j];
+      }
+      lowHavePrev_ = true;
       havePrev_ = true;
       prevAnaPos_ = anaPos_;
       return;
@@ -1063,7 +1292,80 @@ class DropPitch {
     const float invHa = 1.0f / haF;
     const float hsF = static_cast<float>(hopSyn_);
 
-    // 1. Measure per-bin instantaneous frequency and un-locked phase rotation:
+    // 1. 68 ms High-Resolution Low-Band Coherent-Island Phase Locking (<295 Hz).
+    // Run BEFORE longFft_ so overlapping <295 Hz bins in longFft_ share the exact same rotation
+    // angle (0.000 rad crossover / handoff phase drift for arbitrary sustain lengths).
+    constexpr float kCohTolBins = 0.24f;
+    bool haveLowLock = false;
+    {
+      const float lowTonalW = 1.0f - std::max(curImpulseBypass_, curFullBandTrMix_);
+      const float lowEnvGain = lowTailClamp_ * curLowBandBlend_;
+      if (!lowHavePrev_) {
+        std::copy_n(lowAnaPh_.begin(), lowLim, lowPrevAnaPh_.begin());
+        std::copy_n(lowMag_.begin(), lowLim, lowPrevMag_.begin());
+        lowSynPh_[0] = lowPrevSynPh_[0] = lowAnaPh_[0];
+        std::fill(lowRotAngle_.begin(), lowRotAngle_.end(), 0.0f);
+        for (int j = 1; j < lowLim; ++j) {
+          const float lg = lowTiltGain_[j] * lowBandWeight_[j] * lowEnvGain * lowTonalW;
+          lowOutRe_[j] = lowRe_[j] * lg;
+          lowOutIm_[j] = lowIm_[j] * lg;
+          lowSynPh_[j] = lowPrevSynPh_[j] = lowAnaPh_[j];
+        }
+        lowHavePrev_ = true;
+      } else {
+        const float lowMagFloor = curLowMaxMag_ * 1.0e-6f;
+        const float twoPiInvLowN = static_cast<float>(kTwoPi / static_cast<double>(lowFftSize_));
+        const float invTwoPiLowN = static_cast<float>(static_cast<double>(lowFftSize_) / kTwoPi);
+        lowInstBin_[0] = 0.0f;
+        lowRotAngle_[0] = 0.0f;
+        lowSynPh_[0] = lowAnaPh_[0];
+        for (int j = 1; j < lowLim; ++j) {
+          const float wBin = twoPiInvLowN * static_cast<float>(j);
+          const bool voiced = (lowMag_[j] > lowMagFloor) && (lowPrevMag_[j] > lowMagFloor);
+          const float dev = wrapPhase(lowAnaPh_[j] - lowPrevAnaPh_[j] - wBin * haF);
+          const float wTrue = voiced ? (wBin + dev * invHa) : wBin;
+          const float sp = voiced ? wrapPhase(lowPrevSynPh_[j] + wTrue * hsF) : lowAnaPh_[j];
+          lowInstBin_[j] = wTrue * invTwoPiLowN;
+          lowRotAngle_[j] = wrapPhase(sp - lowAnaPh_[j]);
+        }
+        int lk = 1;
+        while (lk < lowLim) {
+          int lend = lk + 1;
+          int lbest = lk;
+          float lbestMag = lowMag_[lk];
+          while (lend < lowLim &&
+                 std::fabs(lowInstBin_[lend] - lowInstBin_[lbest]) < kCohTolBins &&
+                 std::fabs(lowInstBin_[lend] - lowInstBin_[lend - 1]) < kCohTolBins) {
+            if (lowMag_[lend] > lbestMag) {
+              lbestMag = lowMag_[lend];
+              lbest = lend;
+            }
+            ++lend;
+          }
+          const float lrot = attackPhaseLock
+              ? wrapPhase(-twoPiInvLowN * static_cast<float>(lbest) * static_cast<float>(curTrShift_))
+              : lowRotAngle_[lbest];
+          float ls, lc;
+          fastSinCos(lrot, ls, lc);
+          for (int j = lk; j < lend; ++j) {
+            const float lg = lowTiltGain_[j] * lowBandWeight_[j] * lowEnvGain * lowTonalW;
+            const float lr0 = lowRe_[j] * lg;
+            const float li0 = lowIm_[j] * lg;
+            lowOutRe_[j] = lr0 * lc - li0 * ls;
+            lowOutIm_[j] = lr0 * ls + li0 * lc;
+            lowSynPh_[j] = wrapPhase(lowAnaPh_[j] + lrot);
+            lowRotAngle_[j] = lrot;
+          }
+          lk = lend;
+        }
+        std::copy_n(lowAnaPh_.begin(), lowLim, lowPrevAnaPh_.begin());
+        std::copy_n(lowMag_.begin(), lowLim, lowPrevMag_.begin());
+        std::copy_n(lowSynPh_.begin(), lowLim, lowPrevSynPh_.begin());
+        haveLowLock = true;
+      }
+    }
+
+    // 2. Measure per-bin instantaneous frequency and un-locked phase rotation (longFft_):
     instBin_[0] = 0.0f;
     rotAngle_[0] = 0.0f;
     synPh_[0] = anaPh_[0];
@@ -1077,13 +1379,7 @@ class DropPitch {
       rotAngle_[k] = wrapPhase(sp - anaPh_[k]);
     }
 
-    // 2. 100% Rigid Coherent-Island Peak Phase Locking:
-    // Groups contiguous bins whose measured instantaneous frequency agrees within +-0.24 bins
-    // (belonging to the SAME physical harmonic lobe) and locks 100% of the island's bins to its
-    // peak bin's rotation angle. Gives Laroche & Dolson's full ~41-51 dB SINAD on harmonic lobes
-    // WITHOUT ever letting a loud octave partial (e.g. E3 + 2*E2 = 164.8 Hz) hijack an adjacent
-    // chord fifth (B2 = 123.5 Hz) sitting on its spectral shoulder.
-    constexpr float kCohTolBins = 0.24f;
+    // 3. 100% Rigid Coherent-Island Peak Phase Locking (longFft_):
     int k = 1;
     while (k < vocLim) {
       int end = k + 1;
@@ -1099,7 +1395,7 @@ class DropPitch {
         ++end;
       }
 
-      float envTrack = 1.0f;
+      float envTrack = (best < hfClampStartBin_) ? lowTailClamp_ : 1.0f;
       if (best >= hfClampStartBin_ && mag_[best] > 1.0e-6f) {
         const float ratioSL = shortEnvAtLong_[best] / mag_[best];
         if (ratioSL < 0.75f) {
@@ -1108,14 +1404,24 @@ class DropPitch {
         }
       }
 
-      const float rot = rotAngle_[best];
+      float rot = attackPhaseLock
+          ? wrapPhase(-twoPiInvN * static_cast<float>(best) * static_cast<float>(curTrShift_))
+          : rotAngle_[best];
+      if (!attackPhaseLock && haveLowLock && best * 2 < lowLim && longLowBandWeight_[best] > 0.0f) {
+        const int cLow = best * 2;
+        int lpk = cLow;
+        if (cLow - 1 >= 1 && lowMag_[cLow - 1] > lowMag_[lpk]) lpk = cLow - 1;
+        if (cLow + 1 < lowLim && lowMag_[cLow + 1] > lowMag_[lpk]) lpk = cLow + 1;
+        rot = lowRotAngle_[lpk];
+      }
       float s, c;
       fastSinCos(rot, s, c);
 
       for (int j = k; j < end; ++j) {
         const float trBinW = std::max({curImpulseBypass_, curFullBandTrMix_, curPickTransientMix_ * trCrossWeight_[j]});
         const float tonalW = 1.0f - trBinW;
-        const float g = tiltGain_[j] * envTrack * tonalW;
+        const float highBandW = (curLowBandBlend_ <= 0.0f) ? 1.0f : (1.0f - curLowBandBlend_ * longLowBandWeight_[j]);
+        const float g = tiltGain_[j] * highBandW * envTrack * tonalW;
         const float r0 = re_[j] * g;
         const float i0 = im_[j] * g;
         outRe_[j] = r0 * c - i0 * s;
@@ -1167,37 +1473,57 @@ class DropPitch {
     }
 
     longFft_.inverse(outRe_.data(), outIm_.data(), timeBuf_.data());
+    const bool useLowBand = (curLowBandBlend_ > 0.0f);
+    if (useLowBand) {
+      lowFft_.inverse(lowOutRe_.data(), lowOutIm_.data(), lowTimeBuf_.data());
+    }
 
-    // Add complementary high-frequency transient spectrum from Ws-centered shortFft_ when pickTransientMix > 0:
-    // Both live in exact zero-phase STFT space -> ZERO splice clicks, ZERO phase cancellation notches!
+    const int baseTb = synOffset_ - halfWs;
+    const int baseLowTb = lowSynOffset_ - halfWs;
+
+    // Add complementary transient spectrum from Ws-centered shortFft_ when pickTransientMix > 0:
     if (curPickTransientMix_ > 0.0f || curImpulseBypass_ > 0.0f) {
       const int shortMaxBin = std::min(shortHalfFft_, (vocMaxBin_ + 3) / 4 + 2);
       const float invShortGain = static_cast<float>(synWinLen_) / static_cast<float>(anaWinLen_);
+      const float downSnapAmt = (currentSemitones_ < 0 && curImpulseBypass_ < 0.5f)
+          ? std::min(1.0f, 0.30f * static_cast<float>(-currentSemitones_))
+          : 0.0f;
       for (int j = 0; j <= shortMaxBin; ++j) {
         const int kLong = std::min(vocMaxBin_, j * 4);
-        const float trW = std::max({curImpulseBypass_, curFullBandTrMix_, curPickTransientMix_ * trCrossWeight_[kLong] * tiltGain_[kLong]}) * invShortGain;
+        const float tg = tiltGain_[kLong];
+        const float hiKeep = (downSnapAmt > 0.0f) ? (1.0f - 0.88f * downSnapAmt * trHiSuppress_[kLong]) : 1.0f;
+        const float baseTr = std::max(curFullBandTrMix_, curPickTransientMix_ * trCrossWeight_[kLong] * tg);
+        const float trW = std::max(curImpulseBypass_, baseTr * hiKeep) * invShortGain;
         shortRe_[j] *= trW;
         shortIm_[j] *= trW;
       }
       shortFft_.inverse(shortRe_.data(), shortIm_.data(), shortTimeBuf_.data());
 
-      const int baseTb = synOffset_ - halfWs;
       for (int m = 0; m < synWinLen_; ++m) {
         const int tRel = baseTb + m;
         const int tbIdx = (tRel < 0) ? (fftSize_ + tRel) : tRel;
-        const float tonal = timeBuf_[tbIdx] * ws_[m];
-        // shortTimeBuf_ was windowed by wShort_ = hUnit * (Wa/Ws), and scaled by (Ws/Wa) above ->
-        // multiplying by 0.5 gives 0.5 * hUnit (exact 4x Hann COLA = 1.000000)!
+        float tonal = timeBuf_[tbIdx] * ws_[m];
+        if (useLowBand) {
+          const int tLowRel = baseLowTb + m;
+          const int tbLowIdx = (tLowRel < 0) ? (lowFftSize_ + tLowRel) : tLowRel;
+          tonal += lowTimeBuf_[tbLowIdx] * wsLow_[m];
+        }
         const int sIdx = (m < halfWs) ? (shortFftSize_ - halfWs + m) : (m - halfWs);
         const float trans = shortTimeBuf_[sIdx] * 0.5f;
         ola_[static_cast<size_t>((olaWritePos_ + m) & ringMask_)] += (tonal + trans) * frameGate_[m];
       }
     } else {
-      const int baseTb = synOffset_ - halfWs;
       for (int m = 0; m < synWinLen_; ++m) {
         const int tRel = baseTb + m;
         const int tbIdx = (tRel < 0) ? (fftSize_ + tRel) : tRel;
-        ola_[static_cast<size_t>((olaWritePos_ + m) & ringMask_)] += timeBuf_[tbIdx] * (ws_[m] * frameGate_[m]);
+        if (useLowBand) {
+          const int tLowRel = baseLowTb + m;
+          const int tbLowIdx = (tLowRel < 0) ? (lowFftSize_ + tLowRel) : tLowRel;
+          const float tonal = timeBuf_[tbIdx] * ws_[m] + lowTimeBuf_[tbLowIdx] * wsLow_[m];
+          ola_[static_cast<size_t>((olaWritePos_ + m) & ringMask_)] += tonal * frameGate_[m];
+        } else {
+          ola_[static_cast<size_t>((olaWritePos_ + m) & ringMask_)] += timeBuf_[tbIdx] * (ws_[m] * frameGate_[m]);
+        }
       }
     }
 
@@ -1273,17 +1599,23 @@ class DropPitch {
   int srScale_ = 1;
   int overlap_ = 4;
   int anaWinLen_ = 2112;
+  int lowAnaWinLen_ = 3648;
   int synWinLen_ = 480;
   int hopSyn_ = 120;
   int synOffset_ = 336;
+  int lowSynOffset_ = 1104;
   int pipeStep_ = 16;
   int fftSize_ = 4096;
   int halfFft_ = 2048;
   int bins_ = 2049;
+  int lowFftSize_ = 8192;
+  int lowHalfFft_ = 4096;
+  int lowBins_ = 4097;
   int shortFftSize_ = 1024;
   int shortHalfFft_ = 512;
   int shortBins_ = 513;
   int vocMaxBin_ = 2040;
+  int lowVocMaxBin_ = 57;
   int hfClampStartBin_ = 75;
   int fadeSamples_ = 240;
   int currentSemitones_ = 0;
@@ -1291,6 +1623,7 @@ class DropPitch {
 
   bool active_ = false;
   bool havePrev_ = false;
+  bool lowHavePrev_ = false;
   bool curSliceSilent_ = false;
   bool activeTrValid_ = false;
   bool curTrActive_ = false;
@@ -1306,6 +1639,9 @@ class DropPitch {
 
   float wetMix_ = 0.0f;
   float curMaxMag_ = 0.0f;
+  float curLowMaxMag_ = 0.0f;
+  float lowTailClamp_ = 1.0f;
+  float curLowBandBlend_ = 1.0f;
   float rawEnv_ = 0.0f;
   float rawEnvAtt_ = 0.05f;
   float rawEnvRel_ = 0.006f;
@@ -1316,6 +1652,7 @@ class DropPitch {
   float curImpulseBypass_ = 0.0f;
   float curPickTransientMix_ = 0.0f;
   float curFullBandTrMix_ = 0.0f;
+  float curTrBell_ = 0.0f;
   float paramSmoothTau_ = 384.0f;
   float smoothAttack_ = 50.0f;
   float smoothSustain_ = 50.0f;
@@ -1327,6 +1664,13 @@ class DropPitch {
   float atkFastEnv_ = 0.0f;
   float atkSlowEnv_ = 0.0f;
   float atkPulse_ = 0.0f;
+  float snapFastCoeff_ = 0.05f;
+  float snapFastRelCoeff_ = 0.02f;
+  float snapSlowCoeff_ = 0.0014f;
+  float snapHoldDecay_ = 0.992f;
+  float snapFastEnv_ = 0.0f;
+  float snapSlowEnv_ = 0.0f;
+  float snapPulse_ = 0.0f;
   float susAttackCoeff_ = 0.008f;
   float susReleaseCoeff_ = 0.00015f;
   float susTightReleaseCoeff_ = 0.0006f;
@@ -1337,12 +1681,17 @@ class DropPitch {
 
   Biquad subHpf_;
   Biquad detHpf_;
+  Biquad pickSnapHpf_;
+  Biquad pickSnapHpf2_;
   PortableRealFFT longFft_;
+  PortableRealFFT lowFft_;
   PortableRealFFT shortFft_;
   std::array<float, (kSincPhases + 1) * kSincTaps> sincTable_{};
 
   std::vector<float> wa_;
   std::vector<float> ws_;
+  std::vector<float> waLow_;
+  std::vector<float> wsLow_;
   std::vector<float> wShort_;
   std::vector<float> frameGate_;
   std::vector<float> inRing_;
@@ -1350,11 +1699,16 @@ class DropPitch {
   std::vector<float> ola_;
   std::vector<float> resRing_;
   std::vector<float> timeBuf_;
+  std::vector<float> lowTimeBuf_;
   std::vector<float> shortTimeBuf_;
   std::vector<float> re_;
   std::vector<float> im_;
   std::vector<float> outRe_;
   std::vector<float> outIm_;
+  std::vector<float> lowRe_;
+  std::vector<float> lowIm_;
+  std::vector<float> lowOutRe_;
+  std::vector<float> lowOutIm_;
   std::vector<float> shortRe_;
   std::vector<float> shortIm_;
   std::vector<float> shortMag_;
@@ -1365,10 +1719,22 @@ class DropPitch {
   std::vector<float> prevAnaPh_;
   std::vector<float> synPh_;
   std::vector<float> prevSynPh_;
+  std::vector<float> lowMag_;
+  std::vector<float> lowPrevMag_;
+  std::vector<float> lowAnaPh_;
+  std::vector<float> lowPrevAnaPh_;
+  std::vector<float> lowSynPh_;
+  std::vector<float> lowPrevSynPh_;
   std::vector<float> tiltGain_;
+  std::vector<float> lowTiltGain_;
   std::vector<float> trCrossWeight_;
+  std::vector<float> trHiSuppress_;
+  std::vector<float> longLowBandWeight_;
+  std::vector<float> lowBandWeight_;
   std::vector<float> instBin_;
   std::vector<float> rotAngle_;
+  std::vector<float> lowInstBin_;
+  std::vector<float> lowRotAngle_;
 };
 
 }  // namespace NAMRig

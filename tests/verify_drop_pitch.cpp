@@ -964,6 +964,110 @@ int main() {
     }
     assert(maxStep < 0.15);
   }
+  // Verify enhanced DropPitch acoustic invariants:
+  // pitch-invariant pick-transient snap, high-SINAD 68 ms low-band power-chord tracking,
+  // and block-size bit-determinism (32 vs 512 frames).
+  {
+    const double sr = 96000.0;
+    constexpr double kTwoPi = 6.28318530717958647692;
+    const NAMRig::DropPitch::Params neutralParams{50.0f, 50.0f};
+
+    auto runDrop = [&](std::vector<float> buf, int st, size_t blockSize = 128) {
+      NAMRig::DropPitch dp;
+      dp.prepare(sr);
+      for (size_t off = 0; off < buf.size(); off += blockSize) {
+        const uint32_t n = static_cast<uint32_t>(std::min<size_t>(blockSize, buf.size() - off));
+        dp.process(buf.data() + off, n, st, neutralParams);
+      }
+      return buf;
+    };
+
+    // 1. Pick-click centroid stays pitch-invariant near its native frequency at -5 st.
+    {
+      const size_t total = static_cast<size_t>(sr * 0.25);
+      const size_t onset = static_cast<size_t>(sr * 0.05);
+      std::vector<float> dry(total, 0.0f);
+      for (size_t i = onset; i < total; ++i) {
+        const double t = static_cast<double>(i - onset) / sr;
+        const double click = std::exp(-t / 0.0014) *
+                             (0.45 * std::sin(kTwoPi * 3800.0 * t) +
+                              0.25 * std::sin(kTwoPi * 2600.0 * t));
+        const double body = std::exp(-t / 0.060) * 0.35 * std::sin(kTwoPi * 73.42 * t);
+        dry[i] = static_cast<float>(0.4 * (click + body));
+      }
+      const auto wet = runDrop(dry, -5);
+      NAMRig::DropPitch dpRef;
+      dpRef.prepare(sr);
+      const size_t lag = static_cast<size_t>(dpRef.latencySamples(-5));
+      const size_t n = static_cast<size_t>(sr * 0.012);
+      const size_t a = onset + lag;
+      double num = 0.0, den = 0.0;
+      for (double f = 1500.0; f <= 7000.0; f += 50.0) {
+        double re = 0.0, im = 0.0;
+        for (size_t k = 0; k < n && a + k < wet.size(); ++k) {
+          const double w = 0.5 - 0.5 * std::cos(kTwoPi * static_cast<double>(k) / static_cast<double>(n));
+          const double ang = kTwoPi * f * static_cast<double>(k) / sr;
+          re += wet[a + k] * w * std::cos(ang);
+          im -= wet[a + k] * w * std::sin(ang);
+        }
+        const double p = re * re + im * im;
+        num += f * p;
+        den += p;
+      }
+      const double centroid = den > 1e-24 ? num / den : 0.0;
+      assert(centroid > 3250.0);
+    }
+
+    // 2. Drop-D power chord (D2 + A2 + D3) at -5 st achieves > 22 dB harmonic SINAD.
+    {
+      const size_t total = static_cast<size_t>(sr * 1.1);
+      std::vector<float> dry(total, 0.0f);
+      const double f0 = 73.416;
+      const double f1 = 110.0;
+      const double f2 = 146.832;
+      for (size_t i = 0; i < total; ++i) {
+        const double t = static_cast<double>(i) / sr;
+        const double fade = std::min(1.0, t / 0.03);
+        dry[i] = static_cast<float>(0.18 * fade *
+            (std::sin(kTwoPi * f0 * t) + 0.85 * std::sin(kTwoPi * f1 * t) + 0.55 * std::sin(kTwoPi * f2 * t)));
+      }
+      const auto wet = runDrop(dry, -5);
+      const double ratio = std::pow(2.0, -5.0 / 12.0);
+      const double targets[3] = {f0 * ratio, f1 * ratio, f2 * ratio};
+      const size_t a = static_cast<size_t>(sr * 0.45);
+      const size_t n = static_cast<size_t>(sr * 0.50);
+      double sigE = 0.0, totE = 0.0, sumW = 0.0, sumW2 = 0.0;
+      for (size_t k = 0; k < n; ++k) {
+        const double w = 0.5 - 0.5 * std::cos(kTwoPi * static_cast<double>(k) / static_cast<double>(n));
+        sumW += w;
+        sumW2 += w * w;
+        const double v = wet[a + k] * w;
+        totE += v * v;
+      }
+      const double scale = 2.0 * sumW2 / (sumW * sumW);
+      for (double tf : targets) {
+        double re = 0.0, im = 0.0;
+        for (size_t k = 0; k < n; ++k) {
+          const double w = 0.5 - 0.5 * std::cos(kTwoPi * static_cast<double>(k) / static_cast<double>(n));
+          const double ang = kTwoPi * tf * static_cast<double>(k) / sr;
+          re += wet[a + k] * w * std::cos(ang);
+          im -= wet[a + k] * w * std::sin(ang);
+        }
+        sigE += scale * (re * re + im * im);
+      }
+      const double noiseE = std::max(1e-18, totE - sigE);
+      const double sinadDb = 10.0 * std::log10(std::max(1e-18, sigE) / noiseE);
+      assert(sinadDb > 22.0);
+
+      // 3. Block-size bit-determinism across 32 vs 512 samples on multi-note chord.
+      const auto out32 = runDrop(dry, -5, 32);
+      const auto out512 = runDrop(dry, -5, 512);
+      for (size_t i = 0; i < total; ++i) {
+        assert(std::isfinite(out32[i]));
+        assert(out32[i] == out512[i]);
+      }
+    }
+  }
   std::puts("verify_drop_pitch: all checks passed");
   return 0;
 }

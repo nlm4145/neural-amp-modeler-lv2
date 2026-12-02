@@ -1142,18 +1142,8 @@ void Plugin::processCore(uint32_t sampleCount, uint64_t deadlineTicks) noexcept 
   }
   smoothedInputLevel = gain;
 
-  // Palm-mute decay & dead-string stop-thump pocket tightener (active when
-  // Analog Stages upgrade + Input Gate + Amp model are active; bit-exact 0 dB
-  // on 0..28 ms chug attacks and sustained chords).
-  const bool pocketActive =
-      (upgradesApplied & EngineMode::kUpgradeAnalogStages) != 0u &&
-      *ports.gate_threshold > -79.99f &&
-      (*ports.amp_enabled >= 0.5f) &&
-      models[stageIndex(Stage::Amp)] != nullptr;
-  palmPocket.process(ports.audio_out, sampleCount, sampleRate, pocketActive);
-
   // Pre-amp polyphonic Drop Pitch / Virtual Capo: shifts the gated, trimmed
-  // DI before compression, overdrive, pedal, and amp saturation.
+  // DI before palm-pocket tightening, compression, overdrive, pedal, and amp saturation.
   modelBandLimitOn = portValue(ports.model_band_limit, kModelBandLimitDefault) >= 0.5f;
   modelBandLimitParams = ModelBandLimit::Params{
       ModelBandLimit::clampCutoffHz(portValue(ports.model_band_limit_cutoff, kModelBandLimitCutoffDefault)),
@@ -1166,6 +1156,18 @@ void Plugin::processCore(uint32_t sampleCount, uint64_t deadlineTicks) noexcept 
       portValue(ports.drop_pitch_sustain, kDropPitchSustainDefault),
   };
   dropPitch.process(ports.audio_out, sampleCount, dropSemitones, dropPitchParams);
+
+  // Palm-mute decay & dead-string stop-thump pocket tightener (active when
+  // Analog Stages upgrade + Input Gate + Amp model are active; bit-exact 0 dB
+  // on 0..28 ms chug attacks and sustained chords). Placed after Drop Pitch
+  // (exact bit-transparent bypass at 0 st) so <155 Hz tightening acts on actual
+  // post-shift frequencies and stretched decay tails.
+  const bool pocketActive =
+      (upgradesApplied & EngineMode::kUpgradeAnalogStages) != 0u &&
+      *ports.gate_threshold > -79.99f &&
+      (*ports.amp_enabled >= 0.5f) &&
+      models[stageIndex(Stage::Amp)] != nullptr;
+  palmPocket.process(ports.audio_out, sampleCount, sampleRate, pocketActive);
 
   // Feed-forward guitar compressor before the pedal/amp chain.
   // Amount progressively lowers threshold (-12 -> -36 dB), raises ratio
