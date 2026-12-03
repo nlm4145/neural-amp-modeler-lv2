@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build + install script for the NAM / Axe FX LV2 plugins and standalone application.
+# Build + install script for the NAM Workstation LV2 plugins and standalone application.
 #
 # Simultaneously builds both the LV2 plugin bundle and the native macOS standalone app
 # out-of-tree in a single CMake invocation, then installs both to their system locations.
@@ -10,7 +10,7 @@
 #   ./build.sh --dry-run     (preview settings and configure command only)
 #   ./build.sh --no-launch   (build + install without launching any applications)
 #   ./build.sh --element     (specifically launch Element after build)
-#   ./build.sh --standalone  (specifically launch Axe FX standalone after build)
+#   ./build.sh --standalone  (specifically launch NAM Workstation standalone after build)
 #   ./build.sh --parallel    (build with parallel model processing)
 #   ./build.sh --serial      (build with serial model processing)
 #
@@ -51,7 +51,7 @@ for arg in "$@"; do
     --element|--launch-element)
       FORCE_LAUNCH_ELEMENT=1
       ;;
-    --standalone|--launch-standalone|--axefx|--axe-fx)
+    --standalone|--launch-standalone)
       FORCE_LAUNCH_STANDALONE=1
       ;;
     -h|--help)
@@ -69,7 +69,7 @@ done
 if (( IS_MACOS )); then
   LV2_DIR="${LV2_DIR:-$HOME/Library/Audio/Plug-Ins/LV2}"
   INSTALL_DIR="${INSTALL_DIR:-/Applications}"
-  INSTALL_APP="$INSTALL_DIR/Axe FX.app"
+  INSTALL_APP="$INSTALL_DIR/NAM Workstation.app"
 else
   LV2_DIR="${LV2_DIR:-$HOME/.lv2}"
 fi
@@ -100,11 +100,11 @@ if [[ -f "$BUILD_DIR/CMakeCache.txt" ]]; then
       *) continue ;;
     esac
     case "$key" in
-      AXE_FX_PARALLEL_MODELS_DEFAULT:BOOL)
+      NAM_WORKSTATION_PARALLEL_MODELS_DEFAULT:BOOL)
         PARALLEL_MODELS="$value"
         CACHED_PARALLEL_MODELS="$value"
         ;;
-      AXE_FX_PARALLEL_CABS_DEFAULT:BOOL)
+      NAM_WORKSTATION_PARALLEL_CABS_DEFAULT:BOOL)
         PARALLEL_CABS="$value"
         CACHED_PARALLEL_CABS="$value"
         ;;
@@ -197,9 +197,9 @@ CMAKE_ARGS=(
 if (( IS_MACOS )); then
   CMAKE_ARGS+=(
     -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
-    -DBUILD_AXE_FX_STANDALONE=ON
-    -DAXE_FX_PARALLEL_MODELS_DEFAULT="$PARALLEL_MODELS"
-    -DAXE_FX_PARALLEL_CABS_DEFAULT="$PARALLEL_CABS"
+    -DBUILD_NAM_WORKSTATION_STANDALONE=ON
+    -DNAM_WORKSTATION_PARALLEL_MODELS_DEFAULT="$PARALLEL_MODELS"
+    -DNAM_WORKSTATION_PARALLEL_CABS_DEFAULT="$PARALLEL_CABS"
   )
 fi
 
@@ -233,10 +233,10 @@ echo "== 2/5 Building plugin and standalone simultaneously (-j$JOBS)"
 cmake --build "$BUILD_DIR" -j"$JOBS"
 
 ELEMENT_WAS_RUNNING=0
-AXEFX_WAS_RUNNING=0
+STANDALONE_WAS_RUNNING=0
 
 if (( IS_MACOS )); then
-  # Close Element and/or Axe FX if currently running so files are not locked
+  # Close Element and/or NAM Workstation if currently running so files are not locked
   # and new binaries are picked up on relaunch.
   if pgrep -x "Element" >/dev/null 2>&1; then
     ELEMENT_WAS_RUNNING=1
@@ -252,12 +252,12 @@ if (( IS_MACOS )); then
     fi
   fi
 
-  if pgrep -x "Axe FX" >/dev/null 2>&1; then
-    AXEFX_WAS_RUNNING=1
-    echo "   Closing Axe FX..."
-    killall "Axe FX" 2>/dev/null || true
+  if pgrep -x "NAM Workstation" >/dev/null 2>&1; then
+    STANDALONE_WAS_RUNNING=1
+    echo "   Closing NAM Workstation..."
+    killall "NAM Workstation" 2>/dev/null || true
     for _ in {1..10}; do
-      if ! pgrep -x "Axe FX" >/dev/null 2>&1; then break; fi
+      if ! pgrep -x "NAM Workstation" >/dev/null 2>&1; then break; fi
       sleep 0.2
     done
   fi
@@ -289,19 +289,19 @@ except Exception as e:
 PY
   done
 
-  BUILT_APP="$BUILD_DIR/src/Axe FX.app"
+  BUILT_APP="$BUILD_DIR/src/NAM Workstation.app"
   if [[ ! -d "$BUILT_APP" ]]; then
-    BUILT_APP="$(find "$BUILD_DIR" -type d -name 'Axe FX.app' -print -quit)"
+    BUILT_APP="$(find "$BUILD_DIR" -type d -name 'NAM Workstation.app' -print -quit)"
   fi
   if [[ -z "$BUILT_APP" || ! -d "$BUILT_APP" ]]; then
     echo "Build succeeded, but the standalone application bundle was not found." >&2
     exit 1
   fi
 
-  CODESIGN_DIR="$HOME/Library/Application Support/Axe FX"
-  CODESIGN_KC="$CODESIGN_DIR/axefx-codesign.keychain-db"
-  CODESIGN_PASS="axefx-local-codesign"
-  CODESIGN_ID="Axe FX Local Signer"
+  CODESIGN_DIR="$HOME/Library/Application Support/NAM Workstation"
+  CODESIGN_KC="$CODESIGN_DIR/nam-workstation-codesign.keychain-db"
+  CODESIGN_PASS="nam-workstation-local-codesign"
+  CODESIGN_ID="NAM Workstation Local Signer"
 
   ensure_local_codesign_identity() {
     mkdir -p "$CODESIGN_DIR"
@@ -313,6 +313,17 @@ PY
     security set-keychain-settings -t 3600 "$CODESIGN_KC" 2>/dev/null || true
     security unlock-keychain -p "$CODESIGN_PASS" "$CODESIGN_KC" >/dev/null 2>&1 || true
 
+    # Ensure our dedicated keychain is in the user's keychain search list so codesign can resolve the identity.
+    if ! security list-keychains -d user | grep -Fq "$CODESIGN_KC"; then
+      local existing_kcs=()
+      while IFS= read -r line; do
+        line="${line# *\"}"
+        line="${line%\"}"
+        [[ -n "$line" && -f "$line" ]] && existing_kcs+=("$line")
+      done < <(security list-keychains -d user)
+      security list-keychains -d user -s "${existing_kcs[@]}" "$CODESIGN_KC"
+    fi
+
     if ! security find-identity -p codesigning "$CODESIGN_KC" 2>/dev/null | grep -q "$CODESIGN_ID"; then
       local tmpdir
       tmpdir="$(mktemp -d)"
@@ -322,8 +333,8 @@ distinguished_name = dn
 x509_extensions = v3_req
 prompt = no
 [dn]
-CN = Axe FX Local Signer
-O = Axe FX
+CN = NAM Workstation Local Signer
+O = NAM Workstation
 [v3_req]
 basicConstraints = critical,CA:FALSE
 keyUsage = critical,digitalSignature
@@ -358,16 +369,16 @@ fi
 
 if (( IS_MACOS && ! NO_LAUNCH )); then
   if (( FORCE_LAUNCH_STANDALONE )); then
-    echo "== Launching Axe FX..."
+    echo "== Launching NAM Workstation..."
     open "$INSTALL_APP"
   elif (( FORCE_LAUNCH_ELEMENT )); then
     echo "== Launching Element..."
     open -b "net.kushview.Element" >/dev/null 2>&1 || \
       open -a "/Applications/Element.app" >/dev/null 2>&1 || \
       open -a "Element" >/dev/null 2>&1 || true
-  elif (( AXEFX_WAS_RUNNING || ELEMENT_WAS_RUNNING )); then
-    if (( AXEFX_WAS_RUNNING )); then
-      echo "== Reopening Axe FX..."
+  elif (( STANDALONE_WAS_RUNNING || ELEMENT_WAS_RUNNING )); then
+    if (( STANDALONE_WAS_RUNNING )); then
+      echo "== Reopening NAM Workstation..."
       open "$INSTALL_APP"
     fi
     if (( ELEMENT_WAS_RUNNING )); then
@@ -377,7 +388,7 @@ if (( IS_MACOS && ! NO_LAUNCH )); then
         open -a "Element" >/dev/null 2>&1 || true
     fi
   else
-    echo "== Launching Axe FX..."
+    echo "== Launching NAM Workstation..."
     open "$INSTALL_APP"
   fi
 fi

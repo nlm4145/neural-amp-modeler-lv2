@@ -31,7 +31,7 @@ const wchar_t* kWin32ViewClassName = L"NAMRigWin32ViewClass";
 constexpr UINT_PTR kMeterTimerId = 1;
 const RECT kMetersRect = {774, 8, 1160, 60};
 
-// Axe FX dark theme colors
+// NAM Workstation dark theme colors
 const Gdiplus::Color kBgColor(255, 17, 18, 21);            // #111215
 const Gdiplus::Color kCardBgColor(255, 24, 27, 32);        // #181b20
 const Gdiplus::Color kCardBorderColor(255, 42, 47, 56);    // #2a2f38
@@ -267,7 +267,7 @@ HWND Win32UIView::create(HWND parent, int x, int y, int width, int height) {
   DWORD style = parent ? (WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN)
                        : (WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN);
 
-  hwnd_ = CreateWindowExW(0, kWin32ViewClassName, L"Axe FX",
+  hwnd_ = CreateWindowExW(0, kWin32ViewClassName, L"NAM Workstation",
                           style, x, y, width, height, parent, NULL, hInstance, this);
   if (hwnd_) SetTimer(hwnd_, kMeterTimerId, 33, NULL);
   return hwnd_;
@@ -511,7 +511,7 @@ void Win32UIView::paint(HDC hdc) {
     Gdiplus::SolidBrush mutedBrush(kTextMuted);
 
     // Branding
-    g.DrawString(L"AXE FX", -1, &titleFont, Gdiplus::PointF(20.0f, 14.0f), &orangeBrush);
+    g.DrawString(L"NAM WORKSTATION", -1, &titleFont, Gdiplus::PointF(20.0f, 14.0f), &orangeBrush);
     g.DrawString(L"STUDIO PRO", -1, &smallFont, Gdiplus::PointF(20.0f, 35.0f), &mutedBrush);
 
     // Preset selector button / box (x = 120, y = 16, w = 180, h = 34)

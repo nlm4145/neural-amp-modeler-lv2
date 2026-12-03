@@ -51,14 +51,14 @@ NSString* rigAIHighestCapacityVariant(NSString* root, NSString* relative, NSUInt
 // Only loopback HTTP and any HTTPS URLs are permitted; credentials in the URL are rejected.
 NSString* _Nullable rigAIWebSearchForGear(NSString* query, NSString* searxngURL);
 
-// Locate searxng.sh in repo, bundle, or standard Axe FX locations.
+// Locate searxng.sh in repo, bundle, or standard NAM Workstation locations.
 NSString* _Nullable rigAIFindSearxngScript(void);
 
 // Checks if SearXNG is running on localhost:8080, and spins up searxng.sh start in the background if needed.
 void rigAIEnsureSearxngRunning(void (^ _Nullable completion)(BOOL success, NSString* message));
 
 // Gear research: a preliminary AI lookup of the gear documented for an artist/album/song/style
-// request. Replies are normalized and cached on disk (Application Support/Axe FX).
+// request. Replies are normalized and cached on disk (Application Support/NAM Workstation).
 NSString* rigAIGearResearchSystemPrompt();
 NSString* rigAIGearResearchUserMessage(NSString* prompt, NSString* _Nullable presetContext);
 // Validates/normalizes a lookup reply (kind, artist/album/song, amps/cabs/pedals, search_terms); nil if unusable.

@@ -613,7 +613,7 @@ NSString* artworkForTone(NSInteger toneId, NSInteger stage) {
 // Full pagination of every keystroke/sort-change was getting us 429-throttled
 // then 403-WAF-blocked (427 requests in ~2 minutes). NAM Rig avoids this by
 // browsing from local data. We now do the same: every search page fetched from
-// the API is persisted under ~/Library/Application Support/Axe FX/SearchCache/
+// the API is persisted under ~/Library/Application Support/NAM Workstation/SearchCache/
 // <sha1 of path>.json and served from disk when fresh (<10 min
 // old). Pages load lazily (one page per filter change / scroll), so a full
 // 30-page browse never re-downloads pages it already has.
@@ -621,7 +621,7 @@ static NSString* previewCacheDir(void) {
   static NSString* dir = nil;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
-    dir = [@("~/Library/Application Support/Axe FX/PreviewCache")
+    dir = [@("~/Library/Application Support/NAM Workstation/PreviewCache")
            stringByExpandingTildeInPath];
     [[NSFileManager defaultManager] createDirectoryAtPath:dir
                               withIntermediateDirectories:YES attributes:nil error:nil];
@@ -706,7 +706,7 @@ static void ensureCreatorsInitialized(void) {
       sCanonicalCreators[s.lowercaseString] = s;
     }
 
-    NSString* path = [@"~/Library/Application Support/Axe FX/tone3000-creators.json" stringByExpandingTildeInPath];
+    NSString* path = [@"~/Library/Application Support/NAM Workstation/tone3000-creators.json" stringByExpandingTildeInPath];
     NSData* data = [NSData dataWithContentsOfFile:path];
     if (data) {
       NSArray* list = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
@@ -760,7 +760,7 @@ static void registerKnownToneCreator(NSString* name) {
       [sCreatorsLock lock];
       NSArray* list = [sCanonicalCreators allValues];
       [sCreatorsLock unlock];
-      NSString* dir = [@"~/Library/Application Support/Axe FX" stringByExpandingTildeInPath];
+      NSString* dir = [@"~/Library/Application Support/NAM Workstation" stringByExpandingTildeInPath];
       [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
       NSString* path = [dir stringByAppendingPathComponent:@"tone3000-creators.json"];
       NSData* json = [NSJSONSerialization dataWithJSONObject:list options:0 error:nil];
@@ -1013,7 +1013,7 @@ static BOOL toneItemMatchesSearch(ToneItem* item, NSString* creatorFilter, NSStr
 // plugin editor (and these controls) every time the window is reopened,
 // so without this the selections reset.
 - (void)persistFilterSelection {
-  NSString* dir = [@("~/Library/Application Support/Axe FX") stringByExpandingTildeInPath];
+  NSString* dir = [@("~/Library/Application Support/NAM Workstation") stringByExpandingTildeInPath];
   [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
   NSString* path = [dir stringByAppendingPathComponent:@"browse-filters.txt"];
   NSString* line = [NSString stringWithFormat:@"%@\n%@\n%ld\n%@\n",
@@ -1024,7 +1024,7 @@ static BOOL toneItemMatchesSearch(ToneItem* item, NSString* creatorFilter, NSStr
   [line writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 + (void)restoreFilterSelectionForGear:(NSPopUpButton*)gear sort:(NSPopUpButton*)sort arch:(NSSegmentedControl*)arch {
-  NSString* path = [[@("~/Library/Application Support/Axe FX") stringByExpandingTildeInPath]
+  NSString* path = [[@("~/Library/Application Support/NAM Workstation") stringByExpandingTildeInPath]
                     stringByAppendingPathComponent:@"browse-filters.txt"];
   NSString* text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
   if (!text.length) {
@@ -1173,7 +1173,7 @@ static NSString* paramCacheFilePath(void) {
   static NSString* path = nil;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
-    NSString* dir = [@("~/Library/Application Support/Axe FX") stringByExpandingTildeInPath];
+    NSString* dir = [@("~/Library/Application Support/NAM Workstation") stringByExpandingTildeInPath];
     [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
     path = [dir stringByAppendingPathComponent:@"tone-params-cache.json"];
   });
@@ -1194,7 +1194,7 @@ static void saveParamCache(void) {
   static dispatch_queue_t sQueue = nil;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
-    sQueue = dispatch_queue_create("com.axefx.paramcache", DISPATCH_QUEUE_SERIAL);
+    sQueue = dispatch_queue_create("com.namworkstation.paramcache", DISPATCH_QUEUE_SERIAL);
   });
   NSDictionary* snapshot = nil;
   @synchronized(paramCache()) {

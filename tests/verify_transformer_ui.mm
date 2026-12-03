@@ -965,7 +965,7 @@ static void verifyTunerTools(Runtime& runtime, Host& host) {
   feed(52.12); CHECK(fret.enabled); action(fret);
   CHECK([[(NSTextField*)[panel valueForKey:@"intonation"] stringValue] containsString:@"+12.0"]);
   CHECK([[(NSTextField*)[panel valueForKey:@"advice"] stringValue] containsString:@"Lengthen"]);
-  if (const char* png = std::getenv("AXE_FX_TUNER_UI_PNG")) {
+  if (const char* png = std::getenv("NAM_WORKSTATION_TUNER_UI_PNG")) {
     [runtime.window orderFront:nil];
     [runtime.window.contentView layoutSubtreeIfNeeded];
     NSBitmapImageRep* rep = [panel bitmapImageRepForCachingDisplayInRect:panel.bounds];
@@ -2359,7 +2359,7 @@ static void verifyStageMeters(Runtime& runtime) {
   CHECK(near(state->outputReductionMeter.doubleValue, 4.5));
   CHECK([state->outputReductionLabel.stringValue isEqualToString:@"4.5 dB"]);
   state->updateControl(NAMRig::kOutputReductionPort, 0);
-  if (const char* png = std::getenv("AXE_FX_OUTPUT_UI_PNG")) {
+  if (const char* png = std::getenv("NAM_WORKSTATION_OUTPUT_UI_PNG")) {
     [runtime.window.contentView layoutSubtreeIfNeeded];
     NSBitmapImageRep* image = [state->view bitmapImageRepForCachingDisplayInRect:state->view.bounds];
     [state->view cacheDisplayInRect:state->view.bounds toBitmapImageRep:image];
@@ -2863,7 +2863,7 @@ static void verify(const char* modulePath) {
   RigPreset* tonePreset = [NSClassFromString(@"RigPreset") captureFromState:state name:@"Tone EQ runtime"];
   CHECK([tonePreset controlForPort:kToneEqModePort] == 1);
   CHECK([tonePreset controlForPort:toneEqPort(6, kPinGain)] == 7);
-  if (const char* png = std::getenv("AXE_FX_TONE_EQ_UI_PNG")) {
+  if (const char* png = std::getenv("NAM_WORKSTATION_TONE_EQ_UI_PNG")) {
     state->selectTab(0);
     [state->workspace selectStage:2];
     [runtime.window.contentView layoutSubtreeIfNeeded];
@@ -2913,7 +2913,7 @@ static void verify(const char* modulePath) {
   }
   void (^moveSlot)(NSInteger, NSInteger) = [pedalCards[@0] valueForKey:@"moveSlot"];
   REQUIRE(moveSlot);
-  if (const char* png = std::getenv("AXE_FX_PEDAL_UI_PNG")) {
+  if (const char* png = std::getenv("NAM_WORKSTATION_PEDAL_UI_PNG")) {
     [runtime.window.contentView layoutSubtreeIfNeeded];
     NSBitmapImageRep* image = [state->view bitmapImageRepForCachingDisplayInRect:state->view.bounds];
     [state->view cacheDisplayInRect:state->view.bounds toBitmapImageRep:image];

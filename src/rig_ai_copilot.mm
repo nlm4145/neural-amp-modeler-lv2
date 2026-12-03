@@ -1,4 +1,4 @@
-// RigAICopilot — Universal AI Tone Copilot for Axe FX.
+// RigAICopilot — Universal AI Tone Copilot for NAM Workstation.
 #import "rig_ai_copilot.h"
 
 #include <vector>
@@ -25,7 +25,7 @@ extern NSDictionary<NSNumber*, NSString*>* rigPortToSymbolMap();
 + (NSString*)configFilePath {
   NSString* appSupport = [NSSearchPathForDirectoriesInDomains(
       NSApplicationSupportDirectory, NSUserDomainMask, YES) firstObject];
-  NSString* dir = [appSupport stringByAppendingPathComponent:@"Axe FX"];
+  NSString* dir = [appSupport stringByAppendingPathComponent:@"NAM Workstation"];
   [[NSFileManager defaultManager] createDirectoryAtPath:dir
                             withIntermediateDirectories:YES
                                              attributes:nil
@@ -95,7 +95,7 @@ extern NSDictionary<NSNumber*, NSString*>* rigPortToSymbolMap();
 
 + (NSDictionary*)keychainQueryForProvider:(NSString*)provider {
   return @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
-           (__bridge id)kSecAttrService: @"Axe FX AI", (__bridge id)kSecAttrAccount: provider};
+           (__bridge id)kSecAttrService: @"NAM Workstation AI", (__bridge id)kSecAttrAccount: provider};
 }
 
 + (NSString*)storedApiKeyForProvider:(NSString*)provider {
@@ -348,7 +348,7 @@ void rigAICalculateTokenCost(NSString* provider, NSString* model,
   } else if (self.status == RigAITaskStatusComplete) {
     [s appendFormat:@"⚡ %@ (complete ✅)\n", self.summary ?: @"Custom Preset"];
     if (self.savedPresetName.length > 0) {
-      [s appendFormat:@"  • Saved to Axe FX Presets: \"%@\"\n", self.savedPresetName];
+      [s appendFormat:@"  • Saved to NAM Workstation Presets: \"%@\"\n", self.savedPresetName];
     }
     if (self.ampModel.length > 0) {
       [s appendFormat:@"  • Loaded Amp: %@\n", self.ampModel];
@@ -990,7 +990,7 @@ static NSDictionary* rigAICLIEnvironment() {
 - (NSString*)buildSystemPromptWithState:(nullable RigUIState*)state hasAudio:(BOOL)hasAudio {
   NSMutableString* sys = [NSMutableString string];
   [sys appendString:
-    @"You are the Axe FX tone assistant. Suggest a conservative, playable starting point, not a guaranteed artist-tone reproduction.\n"
+    @"You are the NAM Workstation tone assistant. Suggest a conservative, playable starting point, not a guaranteed artist-tone reproduction.\n"
     @"SIGNAL PATH: gate -> input trim -> pre compressor -> pedal -> OD/amp drive/sculpt -> NAM amp -> optional power/tube/transformer/speaker shaping -> cabinets -> cuts/EQ -> post compressor -> delay/reverb/spatial -> output.\n"
     @"All numbers use ENGINE units from the generated reference below: percentages are 0..100, NOT fractions. Bass/mid/treble/presence/depth are dB trims with 0 neutral, NOT 0..10 amp knobs.\n"
     @"Input EQ is a high-pass: 0 bypasses; increasing 0..100 raises cutoff from about 20 to 180 Hz. It cannot notch a high-frequency whistle. Bright is a 0..100 high shelf.\n"
@@ -1002,7 +1002,7 @@ static NSDictionary* rigAICLIEnvironment() {
     @"GEAR SELECTION: The base preset's pedal, amp and cabinet are only where the player happens to be now, not a recommendation. When the request names an artist, song, genre or era, select the amp AND cabinet from the catalog whose title/description/tags/capture_name best fit that sound, even when the base uses different gear. Never keep a cabinet or pedal capture merely because it is currently loaded (for example a modern 4x12 metal cabinet is wrong for a heartland rock, country, jazz, or vintage clean request). Keep base gear only for small adjustment requests ('tighter', 'less fizz', 'more delay') or when nothing in the catalog fits better; in that case state the mismatch in the explanation. Set pedal_model to 'none' when the requested style does not call for the loaded pedal capture; set cab_ir to 'none' only when the chosen amp includes a cabinet. The catalog object states whether it is the complete installed library (catalog_complete true) or a ranked excerpt.\n"
     @"HISTORICAL ACCURACY: When the player names an artist, band, album, song or era (or says 'this album/song' while the base preset name identifies one), first recall the guitar amplifier, cabinet/speakers and drive pedals that are well documented for that recording (interviews, rig rundowns, liner notes, widely cited gear references). Prefer that documented gear over genre-adjacent substitutes. Search BOTH the LIBRARY CANDIDATES and the LIBRARY PACK INDEX for it. If you are not confident what was used, say so and choose a stylistic match instead of inventing gear. A GEAR RESEARCH block, when present, is a preliminary recall of that gear: use it, but correct it if you know better. In thought, name the documented gear and whether it was found in the library.\n"
     @"LIBRARY PACK INDEX: lists every installed pack (folder) with its stage (0 pedal, 1 amp, 2 cab). LIBRARY CANDIDATES lists exact capture files for a keyword-ranked excerpt. Prefer an exact candidate file when it is the documented gear; otherwise you may set pedal_model/amp_model/cab_ir to an exact index 'pack' path and the app picks a suitable capture inside it. Never invent a path that appears in neither list.\n"
-    @"TONE3000 ONLINE FALLBACK: When neither list contains the documented amplifier, set \"search_tone3000\" to its canonical model name (for example \"Mesa Boogie Dual Rectifier\" or \"Peavey 5150\") so Axe FX can download it; omit it when the library already has a match. When you do use \"search_tone3000\", select a matching cabinet IR in \"cab_ir\" with cab_enabled=1 and write your explanation/thought for that target amp.\n"
+    @"TONE3000 ONLINE FALLBACK: When neither list contains the documented amplifier, set \"search_tone3000\" to its canonical model name (for example \"Mesa Boogie Dual Rectifier\" or \"Peavey 5150\") so NAM Workstation can download it; omit it when the library already has a match. When you do use \"search_tone3000\", select a matching cabinet IR in \"cab_ir\" with cab_enabled=1 and write your explanation/thought for that target amp.\n"
     @"For adjustment requests preserve unmentioned controls, models, pedal and Cab B. For a new tone disable unwanted old pedal/Cab B/effects explicitly. Enable the corresponding rack switch when changing a bypassed effect.\n"
     @"The gate is before compression: compression can raise low-level noise but cannot generate signal from exact silence. Do not promise to eliminate acoustic feedback without measurements. Avoid universal gate thresholds that cut off quiet notes.\n"
   ];
@@ -1145,7 +1145,7 @@ static NSDictionary* rigAICLIEnvironment() {
 
     NSString* toolName = cliPath.lastPathComponent.lowercaseString;
     NSString* codexOutputFile = [toolName isEqualToString:@"codex"]
-        ? [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"axe_fx_codex_%@.json", NSUUID.UUID.UUIDString]]
+        ? [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"nam_workstation_codex_%@.json", NSUUID.UUID.UUIDString]]
         : nil;
     NSArray<NSString*>* args = rigAICLIArguments(toolName, fullPrompt, model, codexOutputFile);
 
@@ -1549,7 +1549,7 @@ static NSDictionary* rigAICLIEnvironment() {
     NSString* toolName = localCLI.lastPathComponent.lowercaseString;
     NSString* fullPrompt = [NSString stringWithFormat:@"%@\n\n%@", systemPrompt, userMessage];
     NSString* codexOutputFile = [toolName isEqualToString:@"codex"]
-        ? [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"axe_fx_gear_%@.json", NSUUID.UUID.UUIDString]]
+        ? [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"nam_workstation_gear_%@.json", NSUUID.UUID.UUIDString]]
         : nil;
     NSTask* task = [NSTask new];
     task.executableURL = [NSURL fileURLWithPath:localCLI];
@@ -1852,7 +1852,7 @@ static NSDictionary* rigAICLIEnvironment() {
   self.isProcessing = YES;
   if (!self.processActivityToken) {
     self.processActivityToken = [[NSProcessInfo processInfo] beginActivityWithOptions:NSActivityUserInitiated
-                                                                               reason:@"Axe FX AI Tone Tuning in progress"];
+                                                                               reason:@"NAM Workstation AI Tone Tuning in progress"];
   }
   NSString* requestID = NSUUID.UUID.UUIDString;
   self.requestID = requestID;

@@ -1067,6 +1067,94 @@ int main() {
         assert(out32[i] == out512[i]);
       }
     }
+
+    // 4. High-string multi-harmonic sawtooth (G#4 = 415.30 Hz, 15 harmonics) at -3 st with
+    //    elevated Attack=65 must stay free of unshifted bleed and phase-dispersion accordion timbre.
+    {
+      const double f0 = 415.3047;
+      const double fShift = f0 * std::pow(2.0, -3.0 / 12.0);
+      const size_t total = static_cast<size_t>(sr * 0.90);
+      std::vector<float> buf(total, 0.0f);
+      for (size_t i = 0; i < total; ++i) {
+        const double t = static_cast<double>(i) / sr;
+        const double env = (t < 0.015) ? (t / 0.015) : 1.0;
+        double s = 0.0;
+        for (int h = 1; h <= 15; ++h) {
+          s += (0.18 / static_cast<double>(h)) * std::sin(kTwoPi * f0 * static_cast<double>(h) * t);
+        }
+        buf[i] = static_cast<float>(s * env);
+      }
+      NAMRig::DropPitch dp;
+      dp.prepare(sr);
+      const NAMRig::DropPitch::Params highAtkParams{65.0f, 50.0f};
+      for (size_t off = 0; off < total; off += 64) {
+        const uint32_t n = static_cast<uint32_t>(std::min<size_t>(64, total - off));
+        dp.process(buf.data() + off, n, -3, highAtkParams);
+      }
+      const size_t a = static_cast<size_t>(sr * 0.30);
+      const size_t n = static_cast<size_t>(sr * 0.45);
+      double sigE = 0.0, totE = 0.0, sumW = 0.0, sumW2 = 0.0;
+      double pk = 0.0, rmsAcc = 0.0;
+      for (size_t k = 0; k < n; ++k) {
+        const double w = 0.5 - 0.5 * std::cos(kTwoPi * static_cast<double>(k) / static_cast<double>(n));
+        sumW += w;
+        sumW2 += w * w;
+        const double v = buf[a + k] * w;
+        totE += v * v;
+        pk = std::max(pk, static_cast<double>(std::fabs(buf[a + k])));
+        rmsAcc += static_cast<double>(buf[a + k]) * buf[a + k];
+      }
+      const double scale = 2.0 * sumW2 / (sumW * sumW);
+      for (int h = 1; h <= 15; ++h) {
+        const double tf = fShift * static_cast<double>(h);
+        double re = 0.0, im = 0.0;
+        for (size_t k = 0; k < n; ++k) {
+          const double w = 0.5 - 0.5 * std::cos(kTwoPi * static_cast<double>(k) / static_cast<double>(n));
+          const double ang = kTwoPi * tf * static_cast<double>(k) / sr;
+          re += buf[a + k] * w * std::cos(ang);
+          im -= buf[a + k] * w * std::sin(ang);
+        }
+        sigE += scale * (re * re + im * im);
+      }
+      const double sinadDb = 10.0 * std::log10(std::max(1e-18, sigE) / std::max(1e-18, totE - sigE));
+      const double crestDb = 20.0 * std::log10(pk / std::max(1e-12, std::sqrt(rmsAcc / static_cast<double>(n))));
+      assert(sinadDb >= 45.0);
+      assert(crestDb >= 5.2);
+    }
+
+    // 5. Connected chromatic single-note run (4 consecutive semitones, 200 ms each) tracks
+    //    every pitch step cleanly at -3 st without old-note smear or unshifted harmonic bleed.
+    {
+      const double ratio = std::pow(2.0, -3.0 / 12.0);
+      const double notes[4] = {293.6648, 311.1270, 329.6276, 349.2282};
+      const size_t noteLen = static_cast<size_t>(sr * 0.20);
+      std::vector<float> buf(noteLen * 4, 0.0f);
+      double ph = 0.0;
+      for (int idx = 0; idx < 4; ++idx) {
+        const double f = notes[idx];
+        for (size_t i = 0; i < noteLen; ++i) {
+          ph += kTwoPi * f / sr;
+          const double t = static_cast<double>(i) / sr;
+          const double click = std::exp(-t / 0.0018) * 0.25 * std::sin(kTwoPi * 3200.0 * t);
+          double s = click;
+          for (int h = 1; h <= 8; ++h) {
+            s += (0.20 / static_cast<double>(h)) * std::sin(ph * static_cast<double>(h));
+          }
+          buf[static_cast<size_t>(idx) * noteLen + i] = static_cast<float>(s);
+        }
+      }
+      const auto wet = runDrop(buf, -3, 64);
+      for (int idx = 1; idx < 4; ++idx) {
+        const size_t s0 = static_cast<size_t>(idx) * noteLen + static_cast<size_t>(sr * 0.055);
+        const size_t len = static_cast<size_t>(sr * 0.12);
+        const double magTgt = measureMagnitudeAtFreq(wet, s0, len, sr, notes[idx] * ratio);
+        const double magPrev = measureMagnitudeAtFreq(wet, s0, len, sr, notes[idx - 1] * ratio);
+        const double magUnshifted = measureMagnitudeAtFreq(wet, s0, len, sr, notes[idx]);
+        assert(magTgt > 0.03);
+        assert(magTgt > magPrev * 10.0);
+        assert(magTgt > magUnshifted * 15.0);
+      }
+    }
   }
   std::puts("verify_drop_pitch: all checks passed");
   return 0;

@@ -47,6 +47,8 @@
 #import "rig_riff_renderer.h"
 
 extern "C" const LV2UI_Descriptor* lv2ui_descriptor(uint32_t index);
+extern void copyActiveRigStagePaths(std::array<std::string, 6>& outPaths);
+extern void navigateToSignalChainTargetInActiveRig(NSInteger stage, NSString* moduleKey);
 
 @interface StandaloneAnimatedAmpView : NSView
 @property(nonatomic, assign) double phase;
@@ -59,12 +61,12 @@ extern "C" const LV2UI_Descriptor* lv2ui_descriptor(uint32_t index);
 
 - (instancetype)initWithFrame:(NSRect)frame {
   if ((self = [super initWithFrame:frame])) {
-    NSString* path = [[NSBundle mainBundle] pathForResource:@"AxeFX" ofType:@"png"];
+    NSString* path = [[NSBundle mainBundle] pathForResource:@"NAMWorkstation" ofType:@"png"];
     if (path) {
       _baseImage = [[NSImage alloc] initWithContentsOfFile:path];
     }
     if (!_baseImage) {
-      _baseImage = [NSImage imageNamed:@"AxeFX"];
+      _baseImage = [NSImage imageNamed:@"NAMWorkstation"];
     }
   }
   return self;
@@ -970,6 +972,98 @@ class StandaloneHost {
     return polyphaseWorker_.effectiveHelperCount() + 1;
   }
 
+  struct SignalChainSnapshot {
+    double hostSampleRate = 48000.0;
+    double dspSampleRate = 48000.0;
+    bool rateAdapted = false;
+    uint32_t bufferSize = 128;
+    size_t activeThreads = 1;
+    std::string inputDeviceName;
+    int inputChannel = 0;
+    std::string outputDeviceName;
+    int outputChannel = -1;
+    bool diPlaybackActive = false;
+    std::string diFileName;
+    float inputCalibrationDbu = 12.0f;
+    uint32_t upgradesMask = NAMRig::EngineMode::kDefaultUpgradesMask;
+    int headphoneMode = 0;
+    std::array<std::string, 6> stagePaths{};
+    std::array<float, 27> controls{};
+    std::array<float, 2> stereoControls{};
+    std::array<float, 8> advancedControls{};
+    std::array<float, 5> speakerControls{};
+    std::array<float, 13> fxControls{};
+    NAMRig::TransformerAdjustments transformerControls = NAMRig::kTransformerControlDefaults;
+    std::array<float, NAMRig::kRackCount> rackControls = NAMRig::kRackControlDefaults;
+    std::array<float, 2> tubeControls{};
+    float midPushControl = 0.0f;
+    std::array<float, 3> overdriveControls{};
+    float overdriveTight = NAMRig::kOverdriveTightDefault;
+    float overdriveVoicing = NAMRig::kOverdriveVoicingDefault;
+    float overdriveEnabled = 1.0f;
+    std::array<float, 3> compressorControls{};
+    std::array<float, 4> postCompressorControls = NAMRig::kPostCompressorDefaults;
+    std::array<float, 3> pedalBoardControls{};
+    std::array<float, 3> masterOutputControls{};
+    std::array<float, NAMRig::kToneEqControlCount> toneEqControls = NAMRig::toneEqDefaults();
+    float dropPitchControl = NAMRig::kDropPitchDefault;
+    float modelBandLimitControl = NAMRig::kModelBandLimitDefault;
+    std::array<float, 2> dropPitchShapingControls{};
+    std::array<float, 3> modelBandLimitParamsControls{};
+    float spatialCenterBlendControl = NAMRig::kSpatialCenterBlendDefault;
+    float speakerBProfileControl = NAMRig::kSpeakerProfileBDefault;
+    std::array<float, 2> cabCutSlopeControls{};
+    float cabIrAutoTrimControl = NAMRig::kCabIrAutoTrimDefault;
+    std::array<float, NAMRig::kPinEqPortCount> pinEqControls = NAMRig::pinEqDefaults();
+  };
+
+  SignalChainSnapshot signalChainSnapshot() const {
+    SignalChainSnapshot s;
+    s.hostSampleRate = sampleRate_ > 0.0 ? sampleRate_ : 48000.0;
+    s.rateAdapted = plugin_ && plugin_->rateAdapted();
+    s.dspSampleRate = (plugin_ && plugin_->sampleRate > 0.0) ? plugin_->sampleRate : s.hostSampleRate;
+    s.bufferSize = bufferSize_;
+    s.activeThreads = activeMulticoreThreads();
+    s.inputDeviceName = activeInputDeviceName_;
+    s.inputChannel = inputChannel_.load(std::memory_order_relaxed);
+    s.outputDeviceName = activeOutputDeviceName_;
+    s.outputChannel = outputChannel_.load(std::memory_order_relaxed);
+    s.diPlaybackActive = isDIPlaybackActive();
+    s.diFileName = diPlayFileName_ ? ([diPlayFileName_ UTF8String] ?: "") : "";
+    s.inputCalibrationDbu = NAMRig::EngineMode::requestedInputCalibrationDbu();
+    s.upgradesMask = NAMRig::EngineMode::requestedUpgradesMask();
+    s.headphoneMode = headphoneMonitor_.mode();
+    copyActiveRigStagePaths(s.stagePaths);
+    s.controls = controls_;
+    s.stereoControls = stereoControls_;
+    s.advancedControls = advancedControls_;
+    s.speakerControls = speakerControls_;
+    s.fxControls = fxControls_;
+    s.transformerControls = transformerControls_;
+    s.rackControls = rackControls_;
+    s.tubeControls = tubeControls_;
+    s.midPushControl = midPushControl_;
+    s.overdriveControls = overdriveControls_;
+    s.overdriveTight = overdriveTight_;
+    s.overdriveVoicing = overdriveVoicing_;
+    s.overdriveEnabled = overdriveEnabled_;
+    s.compressorControls = compressorControls_;
+    s.postCompressorControls = postCompressorControls_;
+    s.pedalBoardControls = pedalBoardControls_;
+    s.masterOutputControls = masterOutputControls_;
+    s.toneEqControls = toneEqControls_;
+    s.dropPitchControl = dropPitchControl_;
+    s.modelBandLimitControl = modelBandLimitControl_;
+    s.dropPitchShapingControls = dropPitchShapingControls_;
+    s.modelBandLimitParamsControls = modelBandLimitParamsControls_;
+    s.spatialCenterBlendControl = spatialCenterBlendControl_;
+    s.speakerBProfileControl = speakerBProfileControl_;
+    s.cabCutSlopeControls = cabCutSlopeControls_;
+    s.cabIrAutoTrimControl = cabIrAutoTrimControl_;
+    s.pinEqControls = pinEqControls_;
+    return s;
+  }
+
   void setMulticoreMode(MulticoreMode mode) {
     multicoreMode_ = mode;
     const size_t limit =
@@ -1104,7 +1198,7 @@ class StandaloneHost {
         NSSearchPathForDirectoriesInDomains(NSMusicDirectory, NSUserDomainMask, YES);
     NSString* musicBase =
         musicDirs.firstObject ?: [NSHomeDirectory() stringByAppendingPathComponent:@"Music"];
-    NSString* dir = [musicBase stringByAppendingPathComponent:@"Axe FX Recordings"];
+    NSString* dir = [musicBase stringByAppendingPathComponent:@"NAM Workstation Recordings"];
     [[NSFileManager defaultManager] createDirectoryAtPath:dir
                               withIntermediateDirectories:YES
                                                attributes:nil
@@ -1194,7 +1288,7 @@ class StandaloneHost {
     fmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
     fmt.dateFormat = @"yyyy-MM-dd HH-mm-ss";
     NSString* stamp = [fmt stringFromDate:[NSDate date]];
-    NSString* baseName = [NSString stringWithFormat:@"Axe FX %@", stamp];
+    NSString* baseName = [NSString stringWithFormat:@"NAM Workstation %@", stamp];
     NSString* filePath = [dir stringByAppendingPathComponent:
                               [baseName stringByAppendingPathExtension:@"wav"]];
     NSString* diFilePath = [dir stringByAppendingPathComponent:
@@ -1209,13 +1303,13 @@ class StandaloneHost {
 
     std::FILE* fp = std::fopen(filePath.fileSystemRepresentation, "wb");
     if (!fp) {
-      return fail(error, @"Could not create recording file in ~/Music/Axe FX Recordings.");
+      return fail(error, @"Could not create recording file in ~/Music/NAM Workstation Recordings.");
     }
     std::FILE* diFp = std::fopen(diFilePath.fileSystemRepresentation, "wb");
     if (!diFp) {
       std::fclose(fp);
       [fm removeItemAtPath:filePath error:nil];
-      return fail(error, @"Could not create Clean DI recording file in ~/Music/Axe FX Recordings.");
+      return fail(error, @"Could not create Clean DI recording file in ~/Music/NAM Workstation Recordings.");
     }
     const double sr = sampleRate_ > 0.0 ? sampleRate_ : 48000.0;
     writeWavHeader24(fp, 0, sr, 2);
@@ -1398,8 +1492,8 @@ class StandaloneHost {
       recToggleBtn_.attributedTitle =
           [[NSAttributedString alloc] initWithString:title attributes:attrs];
       recToggleBtn_.toolTip = rec
-          ? @"Stop recording and auto-save transformed + Clean DI WAVs to ~/Music/Axe FX Recordings (⌘R)."
-          : @"Record transformed stereo output + Clean DI WAV to ~/Music/Axe FX Recordings (⌘R).";
+          ? @"Stop recording and auto-save transformed + Clean DI WAVs to ~/Music/NAM Workstation Recordings (⌘R)."
+          : @"Record transformed stereo output + Clean DI WAV to ~/Music/NAM Workstation Recordings (⌘R).";
     }
     if (recRevealBtn_) {
       if (lastSavedRecordingPath_.length > 0) {
@@ -1407,7 +1501,7 @@ class StandaloneHost {
             @"Last saved: %@ (+ Clean DI) — Click to reveal in Finder.",
             lastSavedRecordingPath_.lastPathComponent];
       } else {
-        recRevealBtn_.toolTip = @"Open ~/Music/Axe FX Recordings in Finder.";
+        recRevealBtn_.toolTip = @"Open ~/Music/NAM Workstation Recordings in Finder.";
       }
     }
     updateDIPlaybackDisplay();
@@ -1463,7 +1557,7 @@ class StandaloneHost {
     NSArray<NSString*>* paths = NSSearchPathForDirectoriesInDomains(
         NSApplicationSupportDirectory, NSUserDomainMask, YES);
     NSString* base = paths.firstObject ?: [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support"];
-    NSString* dir = [base stringByAppendingPathComponent:@"Axe FX"];
+    NSString* dir = [base stringByAppendingPathComponent:@"NAM Workstation"];
     [[NSFileManager defaultManager] createDirectoryAtPath:dir
                               withIntermediateDirectories:YES
                                                attributes:nil
@@ -2447,12 +2541,12 @@ class StandaloneHost {
         ? 1.0e9 * timebase.denom / (timebase.numer * streamRate) : 0.0;
     // Build selections apply to Finder/Dock launches; environment overrides
     // are temporary so either path can still be compared without rebuilding.
-    const char* parallel = std::getenv("AXE_FX_PARALLEL_CABS");
-    const char* parallelModels = std::getenv("AXE_FX_PARALLEL_MODELS");
+    const char* parallel = std::getenv("NAM_WORKSTATION_PARALLEL_CABS");
+    const char* parallelModels = std::getenv("NAM_WORKSTATION_PARALLEL_MODELS");
     const bool useParallelCabs = parallel ? std::strcmp(parallel, "1") == 0
-                                         : AXE_FX_PARALLEL_CABS_DEFAULT != 0;
+                                         : NAM_WORKSTATION_PARALLEL_CABS_DEFAULT != 0;
     const bool useParallelModels = parallelModels ? std::strcmp(parallelModels, "0") != 0
-                                                : AXE_FX_PARALLEL_MODELS_DEFAULT != 0;
+                                                : NAM_WORKSTATION_PARALLEL_MODELS_DEFAULT != 0;
     if (useParallelCabs || useParallelModels) {
       void* rawGroup = nullptr;
       UInt32 size = sizeof(rawGroup);
@@ -2866,6 +2960,721 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
 }
 @end
 
+struct SignalChainNode {
+  enum class Kind { Section, Step, Tap };
+  enum class State { Active, Standby, Bypassed };
+
+  Kind kind = Kind::Step;
+  State state = State::Bypassed;
+  int stepNumber = 0;
+  NSString* title = @"";
+  NSString* detail = @"";
+  NSString* toolTip = @"";
+  NSInteger navStage = -1;
+  NSString* navModule = @"main";
+};
+
+static bool scEndsWithWavCI(const std::string& path) {
+  if (path.size() < 4) return false;
+  const std::string tail = path.substr(path.size() - 4);
+  return (tail[0] == '.' &&
+          (tail[1] == 'w' || tail[1] == 'W') &&
+          (tail[2] == 'a' || tail[2] == 'A') &&
+          (tail[3] == 'v' || tail[3] == 'V'));
+}
+
+static NSString* scDisplayModelName(const std::string& path, bool keepWavExt = false) {
+  if (path.empty()) return @"";
+  NSString* raw = [NSString stringWithUTF8String:path.c_str()];
+  NSString* name = raw.lastPathComponent ?: @"";
+  if (!keepWavExt || !scEndsWithWavCI(path)) {
+    NSString* ext = name.pathExtension.lowercaseString;
+    if ([ext isEqualToString:@"nam"] || (!keepWavExt && [ext isEqualToString:@"wav"])) {
+      name = [name stringByDeletingPathExtension];
+    }
+  }
+  if (name.length > 26) {
+    name = [[name substringToIndex:25] stringByAppendingString:@"…"];
+  }
+  return name;
+}
+
+static NSString* scOversampleLabel(int mode) {
+  static NSString* const kLabels[6] = {
+    @"Base 1x", @"True 2x", @"True 4x", @"True 8x", @"True 16x", @"True 32x"
+  };
+  const int idx = std::clamp(NAMRig::oversampleMenuIndexFromMode(mode), 0, 5);
+  return kLabels[idx];
+}
+
+static NSString* scOverdriveVoicingName(int voicing) {
+  static NSString* const kNames[5] = {
+    @"Classic TS", @"SD-1 Asym", @"LED Turbo", @"Germanium", @"Clean Boost"
+  };
+  return kNames[std::clamp(voicing, 0, 4)];
+}
+
+static NSString* scTransformerProfileName(int profile) {
+  static NSString* const kNames[13] = {
+    @"Captured / Off", @"Modern Iron", @"US Vintage", @"UK Vintage", @"Small Iron",
+    @"Tight Metal", @"Extended Range", @"Thrash Bite", @"Doom Iron", @"Studio Linear",
+    @"Tweed Bloom", @"Class-A Chime", @"Bass Iron"
+  };
+  return kNames[std::clamp(profile, 0, 12)];
+}
+
+static int scPinEqActiveCount(const std::array<float, NAMRig::kPinEqPortCount>& pins,
+                              NAMRig::PinEqPane pane) {
+  const auto bands = NAMRig::readPinBands(pane, [&](uint32_t port) {
+    return pins[port - NAMRig::kPinEqFirstPort];
+  });
+  int count = 0;
+  for (const auto& b : bands) {
+    if (b.shape != NAMRig::kPinOff && std::fabs(b.gainDb) > 0.05f) ++count;
+  }
+  return count;
+}
+
+static int scToneEqActiveCount(const std::array<float, NAMRig::kToneEqControlCount>& tone) {
+  const auto bands = NAMRig::readToneEqBands([&](uint32_t port) {
+    return tone[port - NAMRig::kToneEqModePort];
+  });
+  int count = 0;
+  for (const auto& b : bands) {
+    if (b.shape != NAMRig::kPinOff && std::fabs(b.gainDb) > 0.05f) ++count;
+  }
+  return count;
+}
+
+static int scCutSlopeDb(float raw) {
+  const int idx = NAMRig::clampCabCutSlope(raw);
+  return idx == NAMRig::kCabCutSlope24 ? 24 : (idx == NAMRig::kCabCutSlope18 ? 18 : 12);
+}
+
+static std::vector<SignalChainNode> buildSignalChainNodes(
+    const StandaloneHost::SignalChainSnapshot& s, int* outActiveCount, int* outStepCount) {
+  using State = SignalChainNode::State;
+  using Kind = SignalChainNode::Kind;
+  std::vector<SignalChainNode> nodes;
+  int step = 0;
+  int active = 0;
+
+  auto addSection = [&](NSString* title) {
+    SignalChainNode n;
+    n.kind = Kind::Section;
+    n.title = title;
+    nodes.push_back(std::move(n));
+  };
+  auto addStep = [&](State st, NSString* title, NSString* detail, NSString* tip,
+                     NSInteger navStage, NSString* navModule) {
+    SignalChainNode n;
+    n.kind = Kind::Step;
+    n.state = st;
+    n.stepNumber = ++step;
+    n.title = title;
+    n.detail = detail;
+    n.toolTip = tip;
+    n.navStage = navStage;
+    n.navModule = navModule ?: @"main";
+    if (st == State::Active) ++active;
+    nodes.push_back(std::move(n));
+  };
+  auto addTap = [&](State st, NSString* title, NSString* detail, NSString* tip,
+                    NSInteger navStage, NSString* navModule) {
+    SignalChainNode n;
+    n.kind = Kind::Tap;
+    n.state = st;
+    n.title = title;
+    n.detail = detail;
+    n.toolTip = tip;
+    n.navStage = navStage;
+    n.navModule = navModule ?: @"main";
+    nodes.push_back(std::move(n));
+  };
+
+  const auto rackOn = [&](NAMRig::Rack r) {
+    return s.rackControls[static_cast<size_t>(r)] >= 0.5f;
+  };
+  const bool analogUpgraded = (s.upgradesMask & NAMRig::EngineMode::kUpgradeAnalogStages) != 0u;
+  const bool pedalEnabled[3] = {
+    s.controls[7 - 4] >= 0.5f,
+    s.pedalBoardControls[0] >= 0.5f,
+    s.pedalBoardControls[1] >= 0.5f,
+  };
+  const size_t pedalStageIdx[3] = {0, 4, 5};
+  const int pedalOsMode = static_cast<int>(std::lround(s.controls[20 - 4]));
+  const int pedalOsIdx = NAMRig::oversampleMenuIndexFromMode(pedalOsMode);
+  const int ampOsMode = static_cast<int>(std::lround(s.controls[21 - 4]));
+  const int ampOsIdx = NAMRig::oversampleMenuIndexFromMode(ampOsMode);
+  const int pedalOrder = std::clamp(static_cast<int>(std::lround(s.pedalBoardControls[2])), 0, 5);
+  static constexpr size_t kPedalOrders[6][3] = {
+    {0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}
+  };
+
+  const bool ampEnabled = s.controls[8 - 4] >= 0.5f;
+  const bool hasAmpModel = !s.stagePaths[1].empty();
+  const bool ampActive = ampEnabled && hasAmpModel;
+  const bool cabAEnabled = s.controls[9 - 4] >= 0.5f;
+  const bool hasCabA = !s.stagePaths[2].empty();
+  const bool cabAActive = cabAEnabled && hasCabA;
+  const bool cabBEnabled = s.fxControls[0] >= 0.5f;
+  const bool hasCabB = !s.stagePaths[3].empty();
+  const bool cabBActive = cabBEnabled && hasCabB;
+  const bool cabAIsWav = scEndsWithWavCI(s.stagePaths[2]);
+  const bool inlineMonoNamCab = cabAActive && !cabAIsWav && !cabBActive;
+  const bool cabAnyActive = cabAActive || cabBActive;
+
+  const bool manualBandLimit = s.modelBandLimitControl >= 0.5f;
+  const float blCutoff = s.modelBandLimitParamsControls[0];
+  const int blOrder = (NAMRig::ModelBandLimit::clampSlope(s.modelBandLimitParamsControls[1]) + 1) * 12;
+
+  // ---- 1. INPUT & PRE-AMP ----
+  addSection(@"INPUT & PRE-AMP");
+  {
+    NSString* srcDetail = s.diPlaybackActive
+        ? [NSString stringWithFormat:@"Clean DI Loop (%@)",
+              s.diFileName.empty() ? @"WAV" : [NSString stringWithUTF8String:s.diFileName.c_str()]]
+        : [NSString stringWithFormat:@"%@ · %.1f kHz",
+              compactDeviceTitle(s.inputDeviceName), s.hostSampleRate / 1000.0];
+    if (s.rateAdapted) {
+      srcDetail = [srcDetail stringByAppendingFormat:@" → Rate Adapter (%.1f kHz)",
+                      s.dspSampleRate / 1000.0];
+    }
+    addStep(State::Active, @"Audio Input Source", srcDetail,
+            @"Captures live audio interface mono/sum input (or Clean DI Loop). "
+            @"44.1 kHz-family sessions run through HostRateAdapter to 48 kHz-family DSP internally.",
+            0, @"main");
+  }
+  {
+    const bool tunerOn = s.controls[16 - 4] >= 0.5f;
+    addTap(tunerOn ? State::Active : State::Standby,
+           @"Raw Input Meter & Tuner",
+           tunerOn ? @"Tuner ON · Input dBFS active" : @"Input dBFS active · Tuner standby",
+           @"Taps raw input BEFORE Noise Gate, Input Trim, and Drop Pitch so pitch detection and input clipping meters are unaffected by downstream processing.",
+           4, @"tuner");
+  }
+  {
+    const float gateDb = s.controls[15 - 4];
+    const float gateRel = s.controls[23 - 4];
+    const bool gateOn = gateDb > -79.99f;
+    addStep(gateOn ? State::Active : State::Bypassed,
+            @"Noise Gate",
+            gateOn ? [NSString stringWithFormat:@"%.1f dB · %.0f ms release", gateDb, gateRel]
+                   : @"OFF (−80 dB)",
+            @"Expander noise gate with fast qualified onset and mute-aware release. Runs before Input Trim.",
+            0, @"main");
+  }
+  {
+    const float inDb = s.controls[4 - 4];
+    const bool trimNonZero = std::fabs(inDb) > 0.05f;
+    addStep(trimNonZero ? State::Active : State::Standby,
+            @"Input Level Trim",
+            [NSString stringWithFormat:@"%+.1f dB%@", inDb, trimNonZero ? @"" : @" (Unity)"],
+            @"Smoothed input dB gain trim applied immediately after the Noise Gate.",
+            0, @"main");
+  }
+  {
+    const int dropSt = NAMRig::clampDropPitch(s.dropPitchControl);
+    const float atk = s.dropPitchShapingControls[0];
+    const float sus = s.dropPitchShapingControls[1];
+    addStep(dropSt != 0 ? State::Active : State::Bypassed,
+            @"Drop Pitch / Virtual Capo",
+            dropSt != 0 ? [NSString stringWithFormat:@"%+d st · Atk %.0f%% · Sus %.0f%%", dropSt, atk, sus]
+                        : @"Bypass (0 st)",
+            @"Native-rate polyphonic dual-scale STFT pitch shifter (-12..+12 semitones) with passive-pickup compensation. Bit-exact bypass at 0 st.",
+            0, @"main");
+  }
+  {
+    const bool gateOn = s.controls[15 - 4] > -79.99f;
+    const bool pocketOn = analogUpgraded && gateOn && ampActive;
+    addStep(pocketOn ? State::Active : State::Bypassed,
+            @"Palm-Mute Pocket Tightener",
+            pocketOn ? @"Active (<155 Hz decay tightening)"
+                     : (gateOn ? @"Inactive (requires active Amp)" : @"Bypassed (Noise Gate OFF)"),
+            @"Tightens palm-mute decay & stop-thump below 155 Hz post-Drop Pitch when Analog Stages upgrade, Noise Gate, and an active Amp NAM are engaged.",
+            0, @"main");
+  }
+  {
+    const bool compOn = s.compressorControls[2] >= 0.5f;
+    const float compAmt = s.controls[28 - 4];
+    const bool compProcessing = compOn && compAmt > 0.05f;
+    addStep(compProcessing ? State::Active : (compOn ? State::Standby : State::Bypassed),
+            @"Pre-Amp Compressor",
+            !compOn ? @"Bypassed"
+                    : (compProcessing
+                           ? [NSString stringWithFormat:@"%.0f%% · %.0f / %.0f ms",
+                                 compAmt, s.compressorControls[0], s.compressorControls[1]]
+                           : @"ON · 0% (Neutral)"),
+            @"Feed-forward mono guitar compressor before the pedal/amp chain.",
+            0, @"compressor");
+  }
+
+  // ---- 2. PEDALS ----
+  addSection([NSString stringWithFormat:@"PEDALS (SERIAL %zu → %zu → %zu)",
+                        kPedalOrders[pedalOrder][0] + 1,
+                        kPedalOrders[pedalOrder][1] + 1,
+                        kPedalOrders[pedalOrder][2] + 1]);
+  bool upstreamNonlinear = false;
+  for (size_t pos = 0; pos < 3; ++pos) {
+    const size_t pIdx = kPedalOrders[pedalOrder][pos];
+    const size_t stage = pedalStageIdx[pIdx];
+    const bool on = pedalEnabled[pIdx];
+    const std::string& path = s.stagePaths[stage];
+    const bool active = on && !path.empty();
+    NSString* title = [NSString stringWithFormat:@"Pedal %zu NAM", pIdx + 1];
+    NSString* detail = nil;
+    if (active) {
+      NSString* blTag = @"";
+      if (pedalOsIdx > 0) {
+        if (manualBandLimit) {
+          blTag = [NSString stringWithFormat:@" · HF %.1fk", blCutoff / 1000.0f];
+        } else if (upstreamNonlinear) {
+          blTag = @" · Auto Bessel";
+        }
+      }
+      detail = [NSString stringWithFormat:@"%@ (%@%@ · +%.1f dBu)",
+                   scDisplayModelName(path), scOversampleLabel(pedalOsMode), blTag, s.inputCalibrationDbu];
+      upstreamNonlinear = true;
+    } else if (!path.empty()) {
+      detail = [NSString stringWithFormat:@"Bypassed (%@)", scDisplayModelName(path)];
+    } else {
+      detail = on ? @"Empty slot" : @"Bypassed (Empty)";
+    }
+    addStep(active ? State::Active : State::Bypassed, title, detail,
+            @"Runs inside the serial NAM chain (adjacent matching True-Nx stages share one oversample cascade): "
+            @"HF Filter (if oversampled/nonlinear) → Input Cal (dBu) → NAM Inference → Output Cal → DC Blocker.",
+            1, @"main");
+  }
+
+  // ---- 3. AMP & ANALOG STAGES ----
+  addSection(@"AMP & ANALOG STAGES");
+  {
+    const bool odOn = s.overdriveEnabled >= 0.5f;
+    const float odDrive = s.overdriveControls[0];
+    const float odTone = s.overdriveControls[1];
+    const float odLevel = s.overdriveControls[2];
+    const int voicing = static_cast<int>(std::lround(s.overdriveVoicing));
+    const bool odNonZero = odOn && (odDrive > 0.05f || std::fabs(odLevel) > 0.05f || std::fabs(odTone - 50.0f) > 0.5f);
+    if (odOn && voicing != 4 && odDrive > 0.05f && ampActive) upstreamNonlinear = true;
+    NSString* detail = !ampActive
+        ? @"Skipped (Amp bypassed/empty)"
+        : (!odOn ? @"Bypassed"
+                 : [NSString stringWithFormat:@"%@ · Drv %.0f%% · Tight %.0f Hz · Lvl %+.1f dB",
+                       scOverdriveVoicingName(voicing), odDrive, s.overdriveTight, odLevel]);
+    addStep((ampActive && odNonZero) ? State::Active : ((ampActive && odOn) ? State::Standby : State::Bypassed),
+            @"Pre-Amp Overdrive / Boost", detail,
+            @"Runs inside the Amp block's pre-amp domain BEFORE Amp Drive and Pre-Amp Sculpt (oversampled with the amp).",
+            0, @"boost");
+  }
+  {
+    const float drv = s.controls[22 - 4];
+    const bool nonZero = std::fabs(drv) > 0.05f;
+    NSString* detail = !ampActive
+        ? @"Skipped (Amp bypassed/empty)"
+        : [NSString stringWithFormat:@"%+.1f dB%@", drv, nonZero ? @"" : @" (Unity)"];
+    addStep((ampActive && nonZero) ? State::Active : (ampActive ? State::Standby : State::Bypassed),
+            @"Amp Drive", detail,
+            @"Smoothed dB gain stage immediately after Pre-Amp Overdrive and before Pre-Amp Tonal Sculpt.",
+            2, @"main");
+  }
+  {
+    const bool sculptOn = rackOn(NAMRig::Rack::Sculpt);
+    const float bright = s.advancedControls[39 - 34];
+    const float inputEq = s.advancedControls[40 - 34];
+    const float midPush = s.midPushControl;
+    const int pinCount = scPinEqActiveCount(s.pinEqControls, NAMRig::PinEqPane::Sculpt);
+    const bool sculptNonZero = sculptOn && (bright > 0.05f || inputEq > 0.05f || midPush > 0.05f || pinCount > 0);
+    NSString* detail = !ampActive
+        ? @"Skipped (Amp bypassed/empty)"
+        : (!sculptOn ? @"Bypassed (Rack OFF)"
+                     : (sculptNonZero
+                            ? [NSString stringWithFormat:@"InEQ %.0f%% · Brt %.0f%% · Mid %.0f%%%@",
+                                  inputEq, bright, midPush,
+                                  pinCount > 0 ? [NSString stringWithFormat:@" · %d Pins", pinCount] : @""]
+                            : @"ON · Neutral (0%)"));
+    addStep((ampActive && sculptNonZero) ? State::Active : ((ampActive && sculptOn) ? State::Standby : State::Bypassed),
+            @"Pre-Amp Tonal Sculpt (Pre-Amp EQ)", detail,
+            @"Runs inside the Amp pre-stage: Dynamic TPT Input EQ HPF → Gain-Coupled 2.6 kHz Bright Cap → Mid Push → Sculpt 6-Band Pin EQ.",
+            0, @"sculpt");
+  }
+  addTap(ampActive ? State::Active : State::Standby,
+         @"Pre-Amp Level Meter",
+         @"Taps peak after Pre-Amp Sculpt, before Amp NAM",
+         @"Monitors signal level hitting the Amp NAM model input.",
+         2, @"main");
+  {
+    const bool autoBessel = !manualBandLimit && upstreamNonlinear;
+    const bool osAbove1x = ampOsIdx > 0 || s.dspSampleRate > 48500.0;
+    const bool active = ampActive && osAbove1x && (manualBandLimit || autoBessel);
+    NSString* detail = !ampActive
+        ? @"Skipped (Amp bypassed/empty)"
+        : (manualBandLimit
+               ? [NSString stringWithFormat:@"Chebyshev %.1f kHz · %d dB/oct%@",
+                     blCutoff / 1000.0f, blOrder, osAbove1x ? @"" : @" (inactive at 1x)"]
+               : (autoBessel && osAbove1x
+                      ? @"Auto 6th-Order Bessel (inter-stage)"
+                      : @"Bypassed"));
+    addStep(active ? State::Active : (manualBandLimit ? State::Standby : State::Bypassed),
+            @"Amp HF Filter (Model Band-Limit)", detail,
+            @"Anti-aliasing low-pass directly in front of each NAM model when domain rate > model rate. "
+            @"Uses Chebyshev Type I when enabled, or automatic 6th-order Bessel if an upstream stage was nonlinear.",
+            0, @"main");
+  }
+  {
+    NSString* detail = ampActive
+        ? [NSString stringWithFormat:@"%@ (%@ · +%.1f dBu)",
+              scDisplayModelName(s.stagePaths[1]), scOversampleLabel(ampOsMode), s.inputCalibrationDbu]
+        : (!s.stagePaths[1].empty() ? [NSString stringWithFormat:@"Bypassed (%@)", scDisplayModelName(s.stagePaths[1])]
+                                    : @"Empty");
+    addStep(ampActive ? State::Active : State::Bypassed,
+            @"Amp NAM", detail,
+            @"Neural Amp Modeler amp inference in its True-Nx / native / rational domain, followed by Stage DC Blocker.",
+            2, @"main");
+  }
+  {
+    const bool powerOn = rackOn(NAMRig::Rack::Power);
+    const bool tubeRackOn = rackOn(NAMRig::Rack::PowerTube);
+    const int tubeType = NAMRig::PowerTube::clampProfile(static_cast<int>(std::lround(s.tubeControls[0])));
+    const float tubeChar = s.tubeControls[1];
+    const float pres = s.advancedControls[34 - 34];
+    const float depth = s.advancedControls[35 - 34];
+    const float sag = s.advancedControls[36 - 34];
+    const float bias = s.advancedControls[37 - 34];
+    const float nfb = s.advancedControls[38 - 34];
+    const float master = s.advancedControls[41 - 34];
+    const bool powerNonNeutral = powerOn &&
+        (std::fabs(pres) > 0.05f || std::fabs(depth) > 0.05f || sag > 0.05f ||
+         std::fabs(bias) > 0.05f || nfb > 0.05f || master > 0.05f);
+    const bool tubeActive = tubeRackOn && tubeType != NAMRig::PowerTube::kCaptured && tubeChar > 0.05f;
+    NSString* tubeTag = tubeActive
+        ? [NSString stringWithFormat:@"%s %.0f%%",
+              tubeType == NAMRig::PowerTube::kEL34 ? "EL34" : "6L6", tubeChar]
+        : @"Tube Captured";
+    NSString* detail = !ampActive
+        ? @"Skipped (Amp bypassed/empty)"
+        : ((!powerOn && !tubeActive)
+               ? @"Bypassed"
+               : [NSString stringWithFormat:@"Mst %.0f%% · Sag %.0f%% · NFB %.0f%% · %@",
+                     master, sag, nfb, tubeTag]);
+    addStep((ampActive && (powerNonNeutral || tubeActive)) ? State::Active
+            : ((ampActive && (powerOn || tubeRackOn)) ? State::Standby : State::Bypassed),
+            @"Dynamic Power Stage & Tube", detail,
+            @"Virtual power amp negative-feedback loop solved per sample (Presence, Depth, Sag, Bias, NFB, Master Drive) plus optional 6L6/EL34 tube character.",
+            2, @"power");
+  }
+  {
+    const bool xfOn = rackOn(NAMRig::Rack::Transformer);
+    const int xfType = NAMRig::OutputTransformer::clampProfile(static_cast<int>(std::lround(s.controls[30 - 4])));
+    const int xfPins = scPinEqActiveCount(s.pinEqControls, NAMRig::PinEqPane::Transformer);
+    const bool xfActive = xfOn && (xfType != NAMRig::OutputTransformer::kCaptured || xfPins > 0);
+    NSString* detail = !ampActive
+        ? @"Skipped (Amp bypassed/empty)"
+        : (!xfOn ? @"Bypassed (Rack OFF)"
+                 : [NSString stringWithFormat:@"%@%@",
+                       scTransformerProfileName(xfType),
+                       xfPins > 0 ? [NSString stringWithFormat:@" · %d Pins", xfPins] : @""]);
+    addStep((ampActive && xfActive) ? State::Active : ((ampActive && xfOn) ? State::Standby : State::Bypassed),
+            @"Output Transformer", detail,
+            @"Flux-domain transformer core saturation, bandwidth limits, voicing & leakage resonance, followed by Transformer Pin EQ.",
+            2, @"transformer");
+  }
+  {
+    const bool spkOn = rackOn(NAMRig::Rack::Speaker);
+    const int rawSpkA = NAMRig::SpeakerDynamics::clampProfile(static_cast<int>(std::lround(s.speakerControls[0])));
+    const int rawSpkB = NAMRig::SpeakerDynamics::clampProfileB(static_cast<int>(std::lround(s.speakerBProfileControl)));
+    int resolvedSpkA = rawSpkA;
+    if (resolvedSpkA == NAMRig::SpeakerDynamics::kAuto) {
+      resolvedSpkA = NAMRig::SpeakerDynamics::profileFromCabPath(s.stagePaths[2].c_str());
+      if (cabBActive && !s.stagePaths[3].empty() && !cabAActive) {
+        resolvedSpkA = NAMRig::SpeakerDynamics::profileFromCabPath(s.stagePaths[3].c_str());
+      }
+    }
+    int resolvedSpkB = resolvedSpkA;
+    if (cabBActive) {
+      if (rawSpkB == NAMRig::SpeakerDynamics::kAuto ||
+          (rawSpkB == NAMRig::SpeakerDynamics::kMatchCabA &&
+           rawSpkA == NAMRig::SpeakerDynamics::kAuto)) {
+        resolvedSpkB = NAMRig::SpeakerDynamics::profileFromCabPath(s.stagePaths[3].c_str());
+      } else if (rawSpkB != NAMRig::SpeakerDynamics::kMatchCabA) {
+        resolvedSpkB = rawSpkB;
+      }
+    }
+    const int spkPins = scPinEqActiveCount(s.pinEqControls, NAMRig::PinEqPane::Speaker);
+    const bool spkActive = spkOn && (resolvedSpkA != NAMRig::SpeakerDynamics::kCaptured ||
+                                     (cabBActive && resolvedSpkB != NAMRig::SpeakerDynamics::kCaptured) ||
+                                     spkPins > 0);
+    NSString* spkLabelA = (rawSpkA == NAMRig::SpeakerDynamics::kAuto)
+        ? [NSString stringWithFormat:@"Auto (%s)", NAMRig::SpeakerDynamics::profileName(resolvedSpkA)]
+        : [NSString stringWithUTF8String:NAMRig::SpeakerDynamics::profileName(resolvedSpkA)];
+    NSString* spkLabelB = (rawSpkB == NAMRig::SpeakerDynamics::kMatchCabA &&
+                           rawSpkA != NAMRig::SpeakerDynamics::kAuto)
+        ? @"Match Cab A"
+        : ((rawSpkB == NAMRig::SpeakerDynamics::kAuto ||
+            (rawSpkB == NAMRig::SpeakerDynamics::kMatchCabA &&
+             rawSpkA == NAMRig::SpeakerDynamics::kAuto))
+               ? [NSString stringWithFormat:@"Auto (%s)", NAMRig::SpeakerDynamics::profileName(resolvedSpkB)]
+               : [NSString stringWithUTF8String:NAMRig::SpeakerDynamics::profileBName(rawSpkB)]);
+    NSString* detail = !ampActive
+        ? @"Skipped (Amp bypassed/empty)"
+        : (!spkOn ? @"Bypassed (Rack OFF)"
+                  : [NSString stringWithFormat:@"%@%@%@",
+                        spkLabelA,
+                        cabBActive ? [NSString stringWithFormat:@" / B:%@", spkLabelB] : @"",
+                        spkPins > 0 ? [NSString stringWithFormat:@" · %d Pins", spkPins] : @""]);
+    addStep((ampActive && spkActive) ? State::Active : ((ampActive && spkOn) ? State::Standby : State::Bypassed),
+            @"Speaker Dynamics", detail,
+            @"Reactive speaker impedance resonance & excursion dynamics (coupled to Power Stage NFB) + Speaker Pin EQ. "
+            @"Runs split dual profiles for Cab A and Cab B when their speaker profiles differ.",
+            3, @"cablab");
+  }
+  addTap(ampActive ? State::Active : State::Standby,
+         @"Post-Amp Level Meter",
+         @"Taps peak after Speaker Dynamics, before Cabinet",
+         @"Monitors signal level leaving the Amp + Analog post-stages into the Cabinet stage.",
+         2, @"main");
+
+  if (inlineMonoNamCab) {
+    addStep(State::Active, @"Cab A (Inline .nam)",
+            [NSString stringWithFormat:@"%@ (%@ · Serial)",
+                  scDisplayModelName(s.stagePaths[2]), scOversampleLabel(ampOsMode)],
+            @"Single mono .nam cabinet runs inline at the end of the serial oversampled chain before entering the stereo post-chain.",
+            3, @"main");
+  }
+
+  // ---- 4. CABINET & CONSOLE ----
+  addSection(@"CABINET & CONSOLE");
+  if (!inlineMonoNamCab) {
+    NSString* cabDetail = nil;
+    if (!cabAnyActive) {
+      cabDetail = (!hasCabA && !hasCabB) ? @"Empty (Direct / No Cab)" : @"Bypassed";
+    } else if (cabAActive && cabBActive) {
+      cabDetail = [NSString stringWithFormat:@"A:%@ + B:%@ (Align %+.2f ms%@)",
+                      scDisplayModelName(s.stagePaths[2], true),
+                      scDisplayModelName(s.stagePaths[3], true),
+                      s.fxControls[2],
+                      s.fxControls[12] >= 0.5f ? @" · Pol Ø" : @""];
+    } else if (cabAActive) {
+      cabDetail = [NSString stringWithFormat:@"Cab A: %@ (%.1f dB)",
+                      scDisplayModelName(s.stagePaths[2], true), s.controls[25 - 4]];
+    } else {
+      cabDetail = [NSString stringWithFormat:@"Cab B: %@ (%.1f dB%@)",
+                      scDisplayModelName(s.stagePaths[3], true), s.fxControls[1],
+                      s.fxControls[12] >= 0.5f ? @" · Pol Ø" : @""];
+    }
+    addStep(cabAnyActive ? State::Active : State::Bypassed,
+            cabBActive ? @"Parallel Cabinets (Cab A + Cab B)" : @"Cabinet Stage (Cab A)",
+            cabDetail,
+            @"Cab A & Cab B run in parallel from the post-amp tap (WAV IR zero-latency hybrid convolution or parallel .nam), "
+            @"with sample-accurate phase alignment delay, polarity invert, and independent level trims.",
+            3, @"main");
+  }
+  {
+    const bool spatialOn = rackOn(NAMRig::Rack::Spatial);
+    const float width = s.stereoControls[0];
+    const bool centerBlend = s.spatialCenterBlendControl >= 0.5f;
+    NSString* detail = !spatialOn
+        ? (cabAActive && cabBActive ? @"Bypassed (50/50 Mono Sum)" : @"Bypassed")
+        : (cabAActive && cabBActive
+               ? [NSString stringWithFormat:@"%@ · Width %.0f%% + Dual-Cab Shelf",
+                     centerBlend ? @"Centered Blend (Dome 90°)" : @"A/B Split Pan", width]
+               : [NSString stringWithFormat:@"Stereo M/S Width %.0f%%", width]);
+    addStep((spatialOn && (width > 0.05f || (cabAActive && cabBActive))) ? State::Active
+            : (spatialOn ? State::Standby : State::Bypassed),
+            @"Spatial Acoustics & Stereo Width", detail,
+            @"Combines Cab A/B (A/B Split pan, Centered Blend Dome 90° stereoizer, or single stereo IR M/S width) plus <210 Hz dual-cab coherence compensation.",
+            4, @"spatial");
+  }
+  {
+    const bool consoleOn = rackOn(NAMRig::Rack::CabConsole);
+    const float lowCut = s.controls[26 - 4];
+    const float highCut = s.controls[27 - 4];
+    const int lowSlope = scCutSlopeDb(s.cabCutSlopeControls[0]);
+    const int highSlope = scCutSlopeDb(s.cabCutSlopeControls[1]);
+    const int conPins = scPinEqActiveCount(s.pinEqControls, NAMRig::PinEqPane::CabConsole);
+    const bool cutsActive = (lowCut >= 20.0f) || (highCut < 19990.0f);
+    const bool active = cabAnyActive && consoleOn && (cutsActive || conPins > 0);
+    NSString* detail = !cabAnyActive
+        ? @"Skipped (No active Cab)"
+        : (!consoleOn ? @"Bypassed (Rack OFF)"
+                      : [NSString stringWithFormat:@"LC %@ · HC %@%@",
+                            lowCut >= 20.0f ? [NSString stringWithFormat:@"%.0f Hz/%d", lowCut, lowSlope] : @"OFF",
+                            highCut < 19990.0f ? [NSString stringWithFormat:@"%.1fk/%d", highCut / 1000.0f, highSlope] : @"OFF",
+                            conPins > 0 ? [NSString stringWithFormat:@" · %d Pins", conPins] : @""]);
+    addStep(active ? State::Active : ((cabAnyActive && consoleOn) ? State::Standby : State::Bypassed),
+            @"Cab Console (Cuts & Pin EQ)", detail,
+            @"Runs at base rate after cabinet mixing: Cab Low Cut (12/18/24 dB/oct) → Cab High Cut (12/18/24 dB/oct) → Cab Console 6-Band Pin EQ.",
+            3, @"cablab");
+  }
+  {
+    const bool anyModel = ampActive ||
+        (pedalEnabled[0] && !s.stagePaths[0].empty()) ||
+        (pedalEnabled[1] && !s.stagePaths[4].empty()) ||
+        (pedalEnabled[2] && !s.stagePaths[5].empty()) ||
+        (cabAActive && !cabAIsWav) ||
+        (cabBActive && !scEndsWithWavCI(s.stagePaths[3]));
+    addStep(anyModel ? State::Active : State::Bypassed,
+            @"Post-Chain DC Blocker",
+            anyModel ? @"Active (Stereo DC removal)" : @"Bypassed (No NAM models active)",
+            @"Removes residual DC offset after the cabinet stage whenever any NAM neural model processed.",
+            3, @"cablab");
+  }
+
+  // ---- 5. POST-EQ & POST-FX ----
+  addSection(@"POST-EQ & POST-FX");
+  {
+    const bool multiband = s.toneEqControls[0] >= 0.5f;
+    if (multiband) {
+      const int activeBands = scToneEqActiveCount(s.toneEqControls);
+      addStep(activeBands > 0 ? State::Active : State::Standby,
+              @"Post-Amp Tone EQ",
+              activeBands > 0 ? [NSString stringWithFormat:@"Multiband Graphic (%d active bands)", activeBands]
+                              : @"Multiband Graphic (Flat)",
+              @"7-band stereo Post-Amp Graphic/Parametric Pin EQ (replaces 3-band Bass/Mid/Treble when Multiband mode is active).",
+              2, @"main");
+    } else {
+      const float bass = s.controls[12 - 4];
+      const float mid = s.controls[13 - 4];
+      const float treble = s.controls[14 - 4];
+      const bool eqActive = std::fabs(bass) > 0.05f || std::fabs(mid) > 0.05f || std::fabs(treble) > 0.05f;
+      addStep(eqActive ? State::Active : State::Standby,
+              @"Post-Amp Tone EQ",
+              eqActive ? [NSString stringWithFormat:@"3-Band (B %+.1f · M %+.1f · T %+.1f dB)", bass, mid, treble]
+                       : @"3-Band Tone Stack (Flat 0 dB)",
+              @"Stereo post-cab RBJ biquad Tone Stack: Bass (150 Hz low shelf) → Mid (700 Hz peak) → Treble (3 kHz high shelf).",
+              2, @"main");
+    }
+  }
+  {
+    const float outDb = s.controls[5 - 4];
+    const bool muted = outDb <= -50.0f;
+    const bool nonZero = std::fabs(outDb) > 0.05f;
+    addStep(muted ? State::Standby : (nonZero ? State::Active : State::Standby),
+            @"Output Level Trim",
+            muted ? @"MUTED (Tuner / -80 dB)"
+                  : [NSString stringWithFormat:@"%+.1f dB%@", outDb, nonZero ? @"" : @" (Unity)"],
+            @"Smoothed stereo output gain trim before Post-FX (tuner mute operates here while leaving tuner reference tone & metronome audible).",
+            4, @"main");
+  }
+  {
+    const bool compOn = s.postCompressorControls[3] >= 0.5f;
+    const float amt = s.postCompressorControls[0];
+    const bool processing = compOn && amt > 0.05f;
+    addStep(processing ? State::Active : (compOn ? State::Standby : State::Bypassed),
+            @"Post-FX Stereo Compressor",
+            !compOn ? @"Bypassed"
+                    : (processing ? [NSString stringWithFormat:@"%.0f%% · %.0f / %.0f ms",
+                                        amt, s.postCompressorControls[1], s.postCompressorControls[2]]
+                                  : @"ON · 0% (Neutral)"),
+            @"Linked stereo post-cab dynamics compressor before Delay and Reverb.",
+            4, @"postcomp");
+  }
+  {
+    const bool delayOn = rackOn(NAMRig::Rack::Delay);
+    const float mix = s.fxControls[6];
+    const bool processing = delayOn && mix > 0.05f;
+    addStep(processing ? State::Active : (delayOn ? State::Standby : State::Bypassed),
+            @"Stereo Delay",
+            !delayOn ? @"Bypassed (Rack OFF)"
+                     : (processing ? [NSString stringWithFormat:@"%.0f ms · FB %.0f%% · Mix %.0f%%",
+                                         s.fxControls[3], s.fxControls[4], mix]
+                                   : @"ON · Mix 0% (Bypass)"),
+            @"Stereo tape-style delay after Post-FX Compressor (mix 0% is exact bypass).",
+            4, @"delay");
+  }
+  {
+    const bool spatialOn = rackOn(NAMRig::Rack::Spatial);
+    const bool reverbOn = rackOn(NAMRig::Rack::Reverb);
+    const float roomMix = s.stereoControls[1];
+    const float plateMix = s.fxControls[7];
+    const bool roomActive = spatialOn && roomMix > 0.05f;
+    const bool plateActive = reverbOn && plateMix > 0.05f;
+    NSString* detail = (!roomActive && !plateActive)
+        ? ((!spatialOn && !reverbOn) ? @"Bypassed (Racks OFF)" : @"Mix 0% (Bypass)")
+        : [NSString stringWithFormat:@"Room %@ · Plate %@",
+              roomActive ? [NSString stringWithFormat:@"%.0f%%", roomMix] : @"OFF",
+              plateActive ? [NSString stringWithFormat:@"%.0f%% (Dec %.0f%%)", plateMix, s.fxControls[8]] : @"OFF"];
+    addStep((roomActive || plateActive) ? State::Active : ((reverbOn || spatialOn) ? State::Standby : State::Bypassed),
+            @"Room & Plate Reverb", detail,
+            @"Diffused true-stereo early-reflection Room (Spatial rack) + Quad-LFO Dattorro Plate Reverb tank (Reverb rack).",
+            4, (!plateActive && roomActive) ? @"spatial" : @"reverb");
+  }
+
+  // ---- 6. MASTER & HARDWARE OUTPUT ----
+  addSection(@"MASTER & HARDWARE OUTPUT");
+  addTap(State::Standby,
+         @"Tuner Tone & Metronome Mix",
+         @"Mixed post-output-trim (audible even when guitar is muted)",
+         @"Reference tuner sine wave and practice metronome clicks sum after Output Level Trim and before Master Output Limiter.",
+         4, @"tuner");
+  {
+    const float ceilDb = s.masterOutputControls[0];
+    const float bal = s.masterOutputControls[1];
+    const bool active = ceilDb < -0.05f || std::fabs(bal) > 0.5f;
+    NSString* detail = active
+        ? [NSString stringWithFormat:@"Ceiling %.1f dBFS · Bal %+.0f%%%@",
+              ceilDb, bal, s.rateAdapted ? @" (post Rate Adapter Out)" : @""]
+        : [NSString stringWithFormat:@"Bypass (0.0 dBFS · Center)%@",
+              s.rateAdapted ? @" · Rate Adapter Out" : @""];
+    addStep(active ? State::Active : State::Standby,
+            @"Master Output Limiter & Balance", detail,
+            @"Final stereo balance and 4x true-peak sample limiter (runs after HostRateAdapter output resampler when 44.1 kHz-family rate-adapted).",
+            4, @"main");
+  }
+  addStep(State::Active,
+          @"Standalone Safety Guard & Recording Tap",
+          @"−0.15 dBFS Headroom Guard → Speaker-Flat WAV / Riff Tap",
+          @"Protects hardware output from >−0.15 dBFS inter-sample peaks, then taps speaker-flat stereo audio for WAV Output Recording and Riff Recorder.",
+          4, @"main");
+  {
+    const int hp = s.headphoneMode;
+    const bool hpOn = hp != NAMRig::HeadphoneMonitor::kOff;
+    addStep(hpOn ? State::Active : State::Standby,
+            @"Headphone Monitoring Mode → Out",
+            [NSString stringWithFormat:@"%s → %@",
+                  NAMRig::HeadphoneMonitor::modeTitle(hp),
+                  compactDeviceTitle(s.outputDeviceName)],
+            @"Live hardware monitor output ONLY (runs strictly after WAV & Riff Recorder taps): binaural crossfeed, Haas room reflections, and speaker-in-room EQ.",
+            4, @"main");
+  }
+
+  if (outActiveCount) *outActiveCount = active;
+  if (outStepCount) *outStepCount = step;
+  return nodes;
+}
+
+static NSString* formatSignalChainFlowText(const StandaloneHost::SignalChainSnapshot& s) {
+  int activeCount = 0;
+  int stepCount = 0;
+  const auto nodes = buildSignalChainNodes(s, &activeCount, &stepCount);
+  NSMutableString* out = [NSMutableString string];
+  [out appendFormat:@"Axe FX Signal Chain (%.1f kHz%s · %zuT · +%.1f dBu Cal · %d/%d Active)\n",
+                    s.hostSampleRate / 1000.0,
+                    s.rateAdapted ? "→48k" : "",
+                    s.activeThreads,
+                    s.inputCalibrationDbu,
+                    activeCount,
+                    stepCount];
+  NSMutableArray<NSString*>* compactFlow = [NSMutableArray array];
+  for (const auto& n : nodes) {
+    if (n.kind == SignalChainNode::Kind::Section) {
+      [out appendFormat:@"\n[%@]\n", n.title];
+    } else if (n.kind == SignalChainNode::Kind::Tap) {
+      [out appendFormat:@"  ↳ %@ — %@\n", n.title, n.detail];
+    } else {
+      const char* mark = n.state == SignalChainNode::State::Active ? "●"
+                       : (n.state == SignalChainNode::State::Standby ? "◐" : "○");
+      [out appendFormat:@"  %02d %s %@ — %@\n", n.stepNumber, mark, n.title, n.detail];
+      if (n.state == SignalChainNode::State::Active) {
+        [compactFlow addObject:n.title];
+      }
+    }
+  }
+  if (compactFlow.count > 0) {
+    [out appendFormat:@"\nActive Flow:\n%@\n", [compactFlow componentsJoinedByString:@" → "]];
+  }
+  return out;
+}
+
 @interface StandaloneAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate>
 @end
 
@@ -2878,6 +3687,7 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
   NSMenu* _appAudioSubmenu;
   NSMenu* _appCalibrationSubmenu;
   NSMenu* _appHeadphoneSubmenu;
+  NSMenu* _appSignalChainSubmenu;
   NSMenuItem* _appHeadphoneToggleItem;
   int _lastActiveHeadphoneMode;
   StandaloneAnimatedAmpView* _dockAmpView;
@@ -3344,12 +4154,12 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
   NSUserDefaults* defs = [NSUserDefaults standardUserDefaults];
   if (clamped != NAMRig::HeadphoneMonitor::kOff) {
     _lastActiveHeadphoneMode = clamped;
-    [defs setInteger:clamped forKey:@"AxeFXHeadphoneMonitorLastActiveMode"];
+    [defs setInteger:clamped forKey:@"NAMWorkstationHeadphoneMonitorLastActiveMode"];
   }
   if (_host) {
     _host->setHeadphoneMode(clamped);
   }
-  [defs setInteger:clamped forKey:@"AxeFXHeadphoneMonitorMode"];
+  [defs setInteger:clamped forKey:@"NAMWorkstationHeadphoneMonitorMode"];
   [self refreshAudioMenusAndTitle];
 }
 
@@ -3397,10 +4207,155 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
   if (_appHeadphoneSubmenu) {
     [self populateHeadphoneMenu:_appHeadphoneSubmenu];
   }
+  if (_appSignalChainSubmenu) {
+    [self populateSignalChainMenu:_appSignalChainSubmenu];
+  }
   [self updateHeadphoneToggleMenuItem];
   if (_host) {
     _host->updateMulticoreDisplay();
   }
+}
+
+- (void)populateSignalChainMenu:(NSMenu*)menu {
+  if (!menu) return;
+  [menu removeAllItems];
+  menu.autoenablesItems = NO;
+
+  if (!_host) {
+    NSMenuItem* empty = [[NSMenuItem alloc] initWithTitle:@"Engine Not Running" action:NULL keyEquivalent:@""];
+    empty.enabled = NO;
+    [menu addItem:empty];
+    return;
+  }
+
+  const auto snapshot = _host->signalChainSnapshot();
+  int activeCount = 0;
+  int stepCount = 0;
+  const auto nodes = buildSignalChainNodes(snapshot, &activeCount, &stepCount);
+
+  NSString* headerSummary = [NSString stringWithFormat:
+      @"Signal Chain (Exact DSP Order) · %.1f kHz%s · %zuT · +%.1f dBu · %d/%d Active",
+      snapshot.hostSampleRate / 1000.0,
+      snapshot.rateAdapted ? "→48k" : "",
+      snapshot.activeThreads,
+      snapshot.inputCalibrationDbu,
+      activeCount,
+      stepCount];
+  NSMenuItem* summaryItem = [[NSMenuItem alloc] initWithTitle:headerSummary action:NULL keyEquivalent:@""];
+  summaryItem.enabled = NO;
+  summaryItem.attributedTitle = [[NSAttributedString alloc]
+      initWithString:headerSummary
+          attributes:@{
+            NSFontAttributeName: [NSFont systemFontOfSize:11.0 weight:NSFontWeightSemibold],
+            NSForegroundColorAttributeName: [NSColor secondaryLabelColor],
+          }];
+  summaryItem.toolTip = @"Complete live audio signal flow from Audio Input to Hardware Output. Click any stage to jump to it in the window.";
+  [menu addItem:summaryItem];
+
+  NSFont* monoFont = [NSFont monospacedDigitSystemFontOfSize:11.0 weight:NSFontWeightMedium];
+  NSFont* titleActiveFont = [NSFont systemFontOfSize:12.5 weight:NSFontWeightSemibold];
+  NSFont* titleDimFont = [NSFont systemFontOfSize:12.5 weight:NSFontWeightRegular];
+  NSFont* detailFont = [NSFont systemFontOfSize:11.5 weight:NSFontWeightRegular];
+  NSFont* sectionFont = [NSFont systemFontOfSize:10.0 weight:NSFontWeightBold];
+
+  for (const auto& node : nodes) {
+    if (node.kind == SignalChainNode::Kind::Section) {
+      [menu addItem:[NSMenuItem separatorItem]];
+      NSMenuItem* hdr = [[NSMenuItem alloc] initWithTitle:node.title action:NULL keyEquivalent:@""];
+      hdr.enabled = NO;
+      hdr.attributedTitle = [[NSAttributedString alloc]
+          initWithString:node.title
+              attributes:@{
+                NSFontAttributeName: sectionFont,
+                NSForegroundColorAttributeName: [NSColor secondaryLabelColor],
+              }];
+      [menu addItem:hdr];
+      continue;
+    }
+
+    NSMutableAttributedString* attr = [[NSMutableAttributedString alloc] init];
+    NSString* prefix = (node.kind == SignalChainNode::Kind::Tap)
+        ? @"   ↳  "
+        : [NSString stringWithFormat:@"%02d  ", node.stepNumber];
+    [attr appendAttributedString:[[NSAttributedString alloc]
+        initWithString:prefix
+            attributes:@{
+              NSFontAttributeName: monoFont,
+              NSForegroundColorAttributeName: [NSColor tertiaryLabelColor],
+            }]];
+
+    NSString* dotStr = node.state == SignalChainNode::State::Active ? @"● "
+                     : (node.state == SignalChainNode::State::Standby ? @"◐ " : @"○ ");
+    NSColor* dotColor = node.state == SignalChainNode::State::Active ? [NSColor systemGreenColor]
+                      : (node.state == SignalChainNode::State::Standby ? [NSColor systemOrangeColor]
+                                                                       : [NSColor tertiaryLabelColor]);
+    [attr appendAttributedString:[[NSAttributedString alloc]
+        initWithString:dotStr
+            attributes:@{
+              NSFontAttributeName: [NSFont systemFontOfSize:10.5 weight:NSFontWeightRegular],
+              NSForegroundColorAttributeName: dotColor,
+            }]];
+
+    const bool isActive = node.state == SignalChainNode::State::Active;
+    const bool isBypassed = node.state == SignalChainNode::State::Bypassed;
+    [attr appendAttributedString:[[NSAttributedString alloc]
+        initWithString:node.title
+            attributes:@{
+              NSFontAttributeName: isActive ? titleActiveFont : titleDimFont,
+              NSForegroundColorAttributeName: isBypassed ? [NSColor secondaryLabelColor] : [NSColor labelColor],
+            }]];
+
+    if (node.detail.length > 0) {
+      [attr appendAttributedString:[[NSAttributedString alloc]
+          initWithString:[NSString stringWithFormat:@"  —  %@", node.detail]
+              attributes:@{
+                NSFontAttributeName: detailFont,
+                NSForegroundColorAttributeName: isBypassed ? [NSColor tertiaryLabelColor] : [NSColor secondaryLabelColor],
+              }]];
+    }
+
+    NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:node.title
+                                                  action:@selector(selectSignalChainNode:)
+                                           keyEquivalent:@""];
+    item.target = self;
+    item.enabled = YES;
+    item.attributedTitle = attr;
+    item.toolTip = node.toolTip;
+    item.representedObject = @{
+      @"stage": @(node.navStage),
+      @"module": node.navModule ?: @"main",
+    };
+    [menu addItem:item];
+  }
+
+  [menu addItem:[NSMenuItem separatorItem]];
+  NSMenuItem* copyItem = [[NSMenuItem alloc] initWithTitle:@"Copy Signal Chain Flow to Clipboard"
+                                                    action:@selector(copySignalChainAction:)
+                                             keyEquivalent:@""];
+  copyItem.target = self;
+  copyItem.toolTip = @"Copy the complete ordered DSP signal chain and active flow summary to the clipboard.";
+  [menu addItem:copyItem];
+}
+
+- (void)selectSignalChainNode:(NSMenuItem*)sender {
+  if (![sender.representedObject isKindOfClass:[NSDictionary class]]) return;
+  NSDictionary* info = (NSDictionary*)sender.representedObject;
+  NSNumber* stageNum = info[@"stage"];
+  NSString* moduleKey = [info[@"module"] isKindOfClass:[NSString class]] ? info[@"module"] : @"main";
+  const NSInteger stage = stageNum ? stageNum.integerValue : -1;
+  navigateToSignalChainTargetInActiveRig(stage, moduleKey);
+  if (_window) {
+    [_window makeKeyAndOrderFront:nil];
+  }
+}
+
+- (void)copySignalChainAction:(id)sender {
+  (void)sender;
+  if (!_host) return;
+  NSString* flowText = formatSignalChainFlowText(_host->signalChainSnapshot());
+  NSPasteboard* pb = [NSPasteboard generalPasteboard];
+  [pb clearContents];
+  [pb setString:flowText forType:NSPasteboardTypeString];
 }
 
 - (void)menuNeedsUpdate:(NSMenu*)menu {
@@ -3414,6 +4369,8 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
     [self populateCalibrationMenu:menu];
   } else if (menu == _appHeadphoneSubmenu) {
     [self populateHeadphoneMenu:menu];
+  } else if (menu == _appSignalChainSubmenu) {
+    [self populateSignalChainMenu:menu];
   } else if (menu == _mcPillMenu) {
     [self populateMulticoreMenu:menu];
   }
@@ -3424,7 +4381,7 @@ static NSString* compactDeviceTitle(const std::string& rawName) {
   const float dbu = [sender.representedObject floatValue];
   NAMRig::EngineMode::requestInputCalibrationDbu(dbu);
   [[NSUserDefaults standardUserDefaults] setObject:@(NAMRig::EngineMode::requestedInputCalibrationDbu())
-                                            forKey:@"AxeFXInputCalibrationDbu"];
+                                            forKey:@"NAMWorkstationInputCalibrationDbu"];
   [self refreshAudioMenusAndTitle];
 }
 
@@ -3611,7 +4568,7 @@ extern void openAICopilotInActiveRig();
   NSMenu* menu = [[NSMenu alloc] init];
   NSMenuItem* appItem = [[NSMenuItem alloc] init];
   [menu addItem:appItem];
-  NSMenu* appMenu = [[NSMenu alloc] initWithTitle:@"Axe FX"];
+  NSMenu* appMenu = [[NSMenu alloc] initWithTitle:@"NAM Workstation"];
   appMenu.autoenablesItems = NO;
   appMenu.delegate = self;
   _appMenu = appMenu;
@@ -3639,6 +4596,16 @@ extern void openAICopilotInActiveRig();
   _appHeadphoneSubmenu.delegate = self;
   hpMenuItem.submenu = _appHeadphoneSubmenu;
   [appMenu addItem:hpMenuItem];
+
+  NSMenuItem* chainMenuItem = [[NSMenuItem alloc] initWithTitle:@"Signal Chain"
+                                                         action:NULL
+                                                  keyEquivalent:@""];
+  _appSignalChainSubmenu = [[NSMenu alloc] initWithTitle:@"Signal Chain"];
+  _appSignalChainSubmenu.delegate = self;
+  chainMenuItem.submenu = _appSignalChainSubmenu;
+  chainMenuItem.toolTip =
+      @"Visualize the complete live DSP signal chain from Input to Output in exact processing order.";
+  [appMenu addItem:chainMenuItem];
 
   [appMenu addItem:[NSMenuItem separatorItem]];
 
@@ -3720,7 +4687,7 @@ extern void openAICopilotInActiveRig();
   [appMenu addItem:diLastItem];
 
   [appMenu addItem:[NSMenuItem separatorItem]];
-  [appMenu addItemWithTitle:@"Quit Axe FX"
+  [appMenu addItemWithTitle:@"Quit NAM Workstation"
                      action:@selector(terminate:)
               keyEquivalent:@"q"];
   appItem.submenu = appMenu;
@@ -3771,7 +4738,7 @@ extern void openAICopilotInActiveRig();
                           NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
                   backing:NSBackingStoreBuffered
                     defer:NO];
-  _window.title = @"Axe FX";
+  _window.title = @"NAM Workstation";
   _window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
   _window.delegate = self;
   _window.releasedWhenClosed = NO;
@@ -3791,7 +4758,7 @@ extern void openAICopilotInActiveRig();
   // Top-left animated tube-amp badge in the header toolbar strip.
   StandaloneAnimatedAmpView* headerAmp =
       [[StandaloneAnimatedAmpView alloc] initWithFrame:NSMakeRect(12, 980 + 2, 24, 24)];
-  headerAmp.toolTip = @"Axe FX · Active Tube Amp Engine (tubes glow with your guitar signal).";
+  headerAmp.toolTip = @"NAM Workstation · Active Tube Amp Engine (tubes glow with your guitar signal).";
   rootContent.ampIconView = headerAmp;
   [rootContent addSubview:headerAmp positioned:NSWindowAbove relativeTo:nil];
 
@@ -3904,7 +4871,7 @@ extern void openAICopilotInActiveRig();
   recPill.layer.cornerRadius = 7.0;
   recPill.layer.borderWidth = 1.0;
   recPill.layer.borderColor = [NSColor colorWithSRGBRed:0.145 green:0.165 blue:0.208 alpha:1.0].CGColor;
-  recPill.toolTip = @"Record transformed stereo output + Clean DI WAV to ~/Music/Axe FX Recordings.";
+  recPill.toolTip = @"Record transformed stereo output + Clean DI WAV to ~/Music/NAM Workstation Recordings.";
 
   NSButton* recToggleBtn = [[NSButton alloc] initWithFrame:NSMakeRect(4, 1, 56, 20)];
   recToggleBtn.bordered = NO;
@@ -3941,7 +4908,7 @@ extern void openAICopilotInActiveRig();
       [[NSAttributedString alloc] initWithString:@"↗" attributes:revealAttrs];
   recRevealBtn.target = self;
   recRevealBtn.action = @selector(revealOutputRecordingAction:);
-  recRevealBtn.toolTip = @"Open ~/Music/Axe FX Recordings in Finder.";
+  recRevealBtn.toolTip = @"Open ~/Music/NAM Workstation Recordings in Finder.";
   [recPill addSubview:recRevealBtn];
 
   recContainer.recPill = recPill;
@@ -3961,28 +4928,28 @@ extern void openAICopilotInActiveRig();
   // All DSP sound-quality upgrades remain unconditionally enabled.
   {
     NSUserDefaults* defs = [NSUserDefaults standardUserDefaults];
-    NSNumber* savedCal = [defs objectForKey:@"AxeFXInputCalibrationDbu"];
+    NSNumber* savedCal = [defs objectForKey:@"NAMWorkstationInputCalibrationDbu"];
     const float initialCal = savedCal
         ? [savedCal floatValue]
         : NAMRig::EngineMode::kDefaultInputCalibrationDbu;
     NAMRig::EngineMode::setInputCalibrationDbu(initialCal);
 
-    [defs removeObjectForKey:@"AxeFXDspUpgradesLastActiveMaskV2"];
-    [defs removeObjectForKey:@"AxeFXDspUpgradesMaskV2"];
+    [defs removeObjectForKey:@"NAMWorkstationDspUpgradesLastActiveMaskV2"];
+    [defs removeObjectForKey:@"NAMWorkstationDspUpgradesMaskV2"];
     NAMRig::EngineMode::setUpgradesMask(NAMRig::EngineMode::kUpgradeAll);
   }
 
   _host = std::make_unique<StandaloneHost>();
   {
     NSUserDefaults* defs = [NSUserDefaults standardUserDefaults];
-    NSNumber* savedLastHp = [defs objectForKey:@"AxeFXHeadphoneMonitorLastActiveMode"];
+    NSNumber* savedLastHp = [defs objectForKey:@"NAMWorkstationHeadphoneMonitorLastActiveMode"];
     _lastActiveHeadphoneMode = savedLastHp
         ? NAMRig::HeadphoneMonitor::clampMode([savedLastHp intValue])
         : static_cast<int>(NAMRig::HeadphoneMonitor::kOpenBackNearfield);
     if (_lastActiveHeadphoneMode == NAMRig::HeadphoneMonitor::kOff) {
       _lastActiveHeadphoneMode = NAMRig::HeadphoneMonitor::kOpenBackNearfield;
     }
-    NSNumber* savedHp = [defs objectForKey:@"AxeFXHeadphoneMonitorMode"];
+    NSNumber* savedHp = [defs objectForKey:@"NAMWorkstationHeadphoneMonitorMode"];
     const int initialHp = savedHp
         ? NAMRig::HeadphoneMonitor::clampMode([savedHp intValue])
         : static_cast<int>(NAMRig::HeadphoneMonitor::kOff);
@@ -3991,7 +4958,7 @@ extern void openAICopilotInActiveRig();
   NSString* error = nil;
   if (!_host->start(_window, _pluginHostView, &error)) {
     NSAlert* alert = [[NSAlert alloc] init];
-    alert.messageText = @"Axe FX could not start";
+    alert.messageText = @"NAM Workstation could not start";
     alert.informativeText = error ?: @"Unknown error";
     [alert runModal];
     [NSApp terminate:nil];
@@ -4008,7 +4975,7 @@ extern void openAICopilotInActiveRig();
   [NSApp activateIgnoringOtherApps:YES];
   // Developer Local API (for local CLI tool development / testing).
   // Disabled by default for distribution safety so no localhost ports are opened on end-user machines.
-  BOOL enableDevAPI = [[NSProcessInfo processInfo].environment[@"AXE_FX_DEV_API"] boolValue] ||
+  BOOL enableDevAPI = [[NSProcessInfo processInfo].environment[@"NAM_WORKSTATION_DEV_API"] boolValue] ||
                       [[NSUserDefaults standardUserDefaults] boolForKey:@"EnableLocalDevAPI"];
   if (enableDevAPI) {
     [[RigLocalServer sharedServer] startWithPort:48920];

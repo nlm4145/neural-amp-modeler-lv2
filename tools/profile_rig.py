@@ -29,17 +29,17 @@ def instrument_calls(text, symbol, category):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scratch", default=pathlib.Path("/tmp/axe_fx_profile"), type=pathlib.Path,
-                        help="Scratch build directory (default: /tmp/axe_fx_profile)")
+    parser.add_argument("--scratch", default=pathlib.Path("/tmp/nam_workstation_profile"), type=pathlib.Path,
+                        help="Scratch build directory (default: /tmp/nam_workstation_profile)")
     parser.add_argument("--build", default=ROOT / "build", type=pathlib.Path,
                         help="CMake build directory containing built NeuralAudio objects (default: build)")
     parser.add_argument("--blocks", default=100, type=int,
                         help="Number of blocks to measure per condition (default: 100)")
     parser.add_argument("presets", nargs="*", default=None,
-                        help="Preset .json files (default: all in ~/Library/Application Support/Axe FX/Presets/*.json)")
+                        help="Preset .json files (default: all in ~/Library/Application Support/NAM Workstation/Presets/*.json)")
     args = parser.parse_args()
     preset_files = [str(p) for p in args.presets] if args.presets else sorted(
-        str(p) for p in (pathlib.Path.home() / "Library/Application Support/Axe FX/Presets").glob("*.json")
+        str(p) for p in (pathlib.Path.home() / "Library/Application Support/NAM Workstation/Presets").glob("*.json")
     )
     if not preset_files:
         parser.error("No presets found to profile.")

@@ -1,4 +1,4 @@
-// RigRiffRecorder — Real-time audio riff capture and spectral analysis for Axe FX.
+// RigRiffRecorder — Real-time audio riff capture and spectral analysis for NAM Workstation.
 // Thread-safe lock-free audio capture from the standalone audio callback,
 // with WAV export, native playback, and acoustic telemetry for AI Tone Tuning.
 #pragma once

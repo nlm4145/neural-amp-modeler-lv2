@@ -765,7 +765,7 @@ static NSDictionary* _Nullable researchFromObject(id object);
 static NSString* researchCachePath() {
   if (gResearchCachePathOverride.length) return gResearchCachePathOverride;
   NSString* appSupport = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
-  return [[appSupport stringByAppendingPathComponent:@"Axe FX"] stringByAppendingPathComponent:@"gear-research-cache.json"];
+  return [[appSupport stringByAppendingPathComponent:@"NAM Workstation"] stringByAppendingPathComponent:@"gear-research-cache.json"];
 }
 
 // Caller holds the lock.
@@ -823,7 +823,7 @@ NSString* _Nullable rigAIWebSearchForGear(NSString* query, NSString* searxngURL)
   NSMutableURLRequest* req = [NSMutableURLRequest requestWithURL:url
                                                     cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                 timeoutInterval:10.0];
-  [req setValue:@"AxeFX-GearResearch/1.0" forHTTPHeaderField:@"User-Agent"];
+  [req setValue:@"NAMWorkstation-GearResearch/1.0" forHTTPHeaderField:@"User-Agent"];
   [req setValue:@"application/json" forHTTPHeaderField:@"Accept"];
 
   __block NSData* responseData = nil;
@@ -884,7 +884,7 @@ NSString* _Nullable rigAIFindSearxngScript(void) {
   NSString* home = NSHomeDirectory();
   [candidates addObject:[home stringByAppendingPathComponent:@"Documents/Github/neural-amp-modeler-lv2/searxng.sh"]];
   [candidates addObject:[home stringByAppendingPathComponent:@".local/bin/searxng.sh"]];
-  [candidates addObject:[home stringByAppendingPathComponent:@"Library/Application Support/Axe FX/searxng.sh"]];
+  [candidates addObject:[home stringByAppendingPathComponent:@"Library/Application Support/NAM Workstation/searxng.sh"]];
 
   for (NSString* path in candidates) {
     if ([fm fileExistsAtPath:path] && [fm isExecutableFileAtPath:path]) return path;
@@ -900,7 +900,7 @@ void rigAIEnsureSearxngRunning(void (^ _Nullable completion)(BOOL success, NSStr
                                                             cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                         timeoutInterval:1.0];
     probeReq.HTTPMethod = @"HEAD";
-    [probeReq setValue:@"AxeFX/1.0" forHTTPHeaderField:@"User-Agent"];
+    [probeReq setValue:@"NAMWorkstation/1.0" forHTTPHeaderField:@"User-Agent"];
 
     __block BOOL responding = NO;
     dispatch_semaphore_t probeSem = dispatch_semaphore_create(0);

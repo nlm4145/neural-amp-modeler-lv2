@@ -1,4 +1,4 @@
-// Play-along DTW alignment and frame-level spectral distance for Axe FX.
+// Play-along DTW alignment and frame-level spectral distance for NAM Workstation.
 // Header-only, dependency-free. Aligns candidate audio with target performance
 // using onset envelopes and constrained Dynamic Time Warping.
 #pragma once

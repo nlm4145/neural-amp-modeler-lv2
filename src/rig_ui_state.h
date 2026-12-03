@@ -1386,8 +1386,8 @@ struct RigUIState {
   static NSString* slotPresetsFilePath() {
     const char* home = std::getenv("HOME");
     NSString* dir = home
-        ? [[NSString stringWithUTF8String:home] stringByAppendingPathComponent:@"Library/Application Support/Axe FX"]
-        : @"./Axe FX";
+        ? [[NSString stringWithUTF8String:home] stringByAppendingPathComponent:@"Library/Application Support/NAM Workstation"]
+        : @"./NAM Workstation";
     [[NSFileManager defaultManager] createDirectoryAtPath:dir
                               withIntermediateDirectories:YES
                                                attributes:nil
@@ -1790,7 +1790,7 @@ struct RigUIState {
   static std::string uiPersistFile() {
     const char* home = std::getenv("HOME");
     std::string dir = home ? std::string(home) : std::string(".");
-    dir += "/Library/Application Support/Axe FX";
+    dir += "/Library/Application Support/NAM Workstation";
     ::mkdir(dir.c_str(), 0755);
     return dir + "/rig-model-paths.txt";
   }

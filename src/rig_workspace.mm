@@ -40,7 +40,7 @@ static void detachWorkspaceView(NSView* view) {
 static BOOL isPedalModelURL(NSURL* url) {
   return [@[@"nam", @"nammodel", @"aidax", @"aidadspmodel"] containsObject:url.pathExtension.lowercaseString];
 }
-static NSString* const pedalDragType = @"com.axefx.pedal-slot";
+static NSString* const pedalDragType = @"com.namworkstation.pedal-slot";
 @interface RigPedalCard : RigPanel <NSDraggingSource>
 @property(nonatomic) NSInteger slot;
 @property(nonatomic, copy) void (^moveSlot)(NSInteger, NSInteger);

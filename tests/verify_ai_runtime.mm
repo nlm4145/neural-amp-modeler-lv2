@@ -49,7 +49,7 @@ static void captureModelDiscovery(id, SEL, NSString* provider, NSString* key, NS
 }
 static id isolatedKeychain(id, SEL, id) {
   return @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
-           (__bridge id)kSecAttrService: @"Axe FX AI Test", (__bridge id)kSecAttrAccount: configPath};
+           (__bridge id)kSecAttrService: @"NAM Workstation AI Test", (__bridge id)kSecAttrAccount: configPath};
 }
 static void writeControl(LV2UI_Controller handle, uint32_t, uint32_t, uint32_t, const void*) { ++*static_cast<int*>(handle); }
 static NSDictionary* toneFixtureReply;
@@ -593,7 +593,7 @@ int main(int argc, char** argv) {
       [recorder clearRecording]; [recorder clearReference]; recorder.renderHandler = nil;
       [controller performSelector:@selector(updateCopilotRiffUI)];
       CHECK([guitarStatus.stringValue containsString:@"no recording"] && ![guitarStatus.stringValue containsString:@"Output only"]);
-      CHECK([matchStatus.stringValue containsString:@"standalone Axe FX"]);
+      CHECK([matchStatus.stringValue containsString:@"standalone NAM Workstation"]);
       // Unsupported Claude audio is explained and disabled, not a mysterious checkbox.
       NSButton* upload = [NSButton checkboxWithTitle:@"upload" target:nil action:nil];
       upload.state = NSControlStateValueOn;

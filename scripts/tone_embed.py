@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audio embedding distance scorer for Axe FX Local Tone Matcher.
+"""Audio embedding distance scorer for NAM Workstation Local Tone Matcher.
 
 Computes cosine distance between learned audio embeddings of a target audio file
 and candidate finalist audio files. Supports LAION-CLAP when installed, and

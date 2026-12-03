@@ -197,7 +197,7 @@ void drawText(NSString* text, NSRect rect, NSColor* color, CGFloat size = 10) {
   _toneDb=-30; _currentName=@"6-string Standard"; _userTunings=[NSMutableDictionary dictionary]; _stringButtons=[NSMutableArray array];
   _metronomeBpm=NAMRig::Metronome::kDefaultBpm; _metronomeBeats=NAMRig::Metronome::kDefaultBeats;
   _metronomeSub=NAMRig::Metronome::kDefaultSubdivision; _metronomeAccentOn=YES; _metronomeDb=-12; _metronomeCurrentBeat=-1;
-  NSDictionary* saved=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"AxeFXTunerTools"];
+  NSDictionary* saved=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"NAMWorkstationTunerTools"];
   if ([saved isKindOfClass:NSDictionary.class]) {
     double reference=[saved[@"reference"] doubleValue]; if (reference>=400 && reference<=480) _model.reference=reference;
     if ([saved[@"volume"] respondsToSelector:@selector(doubleValue)]) _toneDb=std::clamp([saved[@"volume"] doubleValue],-40.0,-12.0);
@@ -414,7 +414,7 @@ void drawText(NSString* text, NSRect rect, NSColor* color, CGFloat size = 10) {
     @"metronomeSubdivision":@(_metronomeSub),
     @"metronomeAccent":@(_metronomeAccentOn),
     @"metronomeDb":@(_metronomeDb)
-  } forKey:@"AxeFXTunerTools"];
+  } forKey:@"NAMWorkstationTunerTools"];
 }
 - (void)loadCurrentTuning {
   BOOL found=NO;
@@ -422,7 +422,7 @@ void drawText(NSString* text, NSRect rect, NSColor* color, CGFloat size = 10) {
   NSArray* stored=_userTunings[_currentName];
   if (!found && [stored isKindOfClass:NSArray.class]) { _model.strings.clear();for(NSNumber* n in stored)_model.strings.push_back(n.intValue);found=YES; }
   if (!found && [_currentName isEqualToString:@"Custom"]) {
-    NSArray* notes=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"AxeFXTunerTools"][@"notes"];
+    NSArray* notes=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"NAMWorkstationTunerTools"][@"notes"];
     if ([notes isKindOfClass:NSArray.class] && notes.count>=1 && notes.count<=12) {
       std::vector<int> parsed;for(id n in notes)if([n isKindOfClass:NSNumber.class]&&[n intValue]>=23&&[n intValue]<=89)parsed.push_back([n intValue]);
       if (parsed.size()==notes.count) { _model.strings=parsed;found=YES; }

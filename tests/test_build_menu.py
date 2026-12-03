@@ -155,8 +155,8 @@ class BuildMenuTests(unittest.TestCase):
         self.assertEqual(args[0], "cmake", output)
         self.assertIn(f"-DSMART_BYPASS_ENABLED={smart}", args, output)
         if platform.system() == "Darwin":
-            self.assertIn(f"-DAXE_FX_PARALLEL_MODELS_DEFAULT={models}", args, output)
-            self.assertIn(f"-DAXE_FX_PARALLEL_CABS_DEFAULT={cabs}", args, output)
+            self.assertIn(f"-DNAM_WORKSTATION_PARALLEL_MODELS_DEFAULT={models}", args, output)
+            self.assertIn(f"-DNAM_WORKSTATION_PARALLEL_CABS_DEFAULT={cabs}", args, output)
         self.assertNotIn("--build", args, output)
         self.assertNotIn("--install", args, output)
         return args
@@ -170,8 +170,8 @@ class BuildMenuTests(unittest.TestCase):
         self.build_dir.mkdir()
         (self.build_dir / "CMakeCache.txt").write_text(
             "# Previous processing settings, not shell input.\n"
-            f"AXE_FX_PARALLEL_MODELS_DEFAULT:BOOL={models}\n"
-            f"AXE_FX_PARALLEL_CABS_DEFAULT:BOOL={cabs}\n"
+            f"NAM_WORKSTATION_PARALLEL_MODELS_DEFAULT:BOOL={models}\n"
+            f"NAM_WORKSTATION_PARALLEL_CABS_DEFAULT:BOOL={cabs}\n"
             f"SMART_BYPASS_ENABLED:BOOL={smart}\n"
             + extra
         )

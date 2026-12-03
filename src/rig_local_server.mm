@@ -1,4 +1,4 @@
-// RigLocalServer — Embedded Local HTTP REST API for Axe FX.
+// RigLocalServer — Embedded Local HTTP REST API for NAM Workstation.
 #import "rig_local_server.h"
 
 #include <sys/socket.h>
@@ -62,7 +62,7 @@ static void sendJson(int clientSock, int statusCode, id jsonObject) {
 
 static NSString* tokenFilePath() {
   NSString* dir = [[NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES) firstObject]
-      stringByAppendingPathComponent:@"Axe FX"];
+      stringByAppendingPathComponent:@"NAM Workstation"];
   [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
   return [dir stringByAppendingPathComponent:@"local-api-token"];
 }
@@ -157,7 +157,7 @@ static NSString* tokenFilePath() {
     [self runServerLoop];
   });
 
-  NSLog(@"[RigLocalServer] Axe FX Local API listening on http://127.0.0.1:%d", port);
+  NSLog(@"[RigLocalServer] NAM Workstation Local API listening on http://127.0.0.1:%d", port);
   return YES;
 }
 
@@ -318,7 +318,7 @@ static NSString* tokenFilePath() {
   if ([path isEqualToString:@"/api/v1/ping"]) {
     sendJson(clientSock, 200, @{
       @"status": @"ok",
-      @"app": @"Axe FX",
+      @"app": @"NAM Workstation",
       @"port": @(_port),
       @"version": @"1.0"
     });

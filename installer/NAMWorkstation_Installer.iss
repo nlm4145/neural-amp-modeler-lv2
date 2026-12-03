@@ -1,11 +1,11 @@
-; Axe FX - Neural Amp Modeler Rig Windows Installer Script
+; NAM Workstation - Neural Amp Modeler Rig Windows Installer Script
 ; Compatible with Inno Setup 6.x (https://jrsoftware.org/isdl.php)
 ;
 ; Build command:
-;   iscc /DBuildDir=path\to\build installer\AxeFX_Installer.iss
+;   iscc /DBuildDir=path\to\build installer\NAMWorkstation_Installer.iss
 
 #ifndef MyAppName
-#define MyAppName "Axe FX"
+#define MyAppName "NAM Workstation"
 #endif
 
 #ifndef MyAppVersion
@@ -13,7 +13,7 @@
 #endif
 
 #ifndef MyAppPublisher
-#define MyAppPublisher "Axe FX Team"
+#define MyAppPublisher "NAM Workstation Team"
 #endif
 
 #ifndef MyAppURL
@@ -21,7 +21,7 @@
 #endif
 
 #ifndef MyAppExeName
-#define MyAppExeName "Axe FX.exe"
+#define MyAppExeName "NAM Workstation.exe"
 #endif
 
 #ifndef BuildDir
@@ -53,7 +53,7 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 OutputDir=..\installer\Output
-OutputBaseFilename=AxeFX_Setup_x64
+OutputBaseFilename=NAMWorkstation_Setup_x64
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -77,7 +77,7 @@ Name: "plugin_only"; Description: "LV2 Plugin Only (for DAWs)"
 Name: "custom"; Description: "Custom Installation"; Flags: iscustom
 
 [Components]
-Name: "standalone"; Description: "Axe FX Standalone Application (Audio Engine & ASIO/WASAPI Host)"; Types: full standalone_only custom
+Name: "standalone"; Description: "NAM Workstation Standalone Application (Audio Engine & ASIO/WASAPI Host)"; Types: full standalone_only custom
 Name: "lv2"; Description: "LV2 Audio Plugin (neural_amp_modeler.lv2 for Reaper, Ardour, Carla, Cakewalk, etc.)"; Types: full plugin_only custom
 
 [Tasks]
@@ -97,7 +97,7 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Dirs]
 Name: "{commoncf}\LV2"; Components: lv2
-Name: "{userappdata}\Axe FX"; Permissions: users-full
+Name: "{userappdata}\NAM Workstation"; Permissions: users-full
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent; Components: standalone

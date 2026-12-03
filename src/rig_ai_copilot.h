@@ -1,4 +1,4 @@
-// RigAICopilot — Universal AI Tone Copilot for Axe FX.
+// RigAICopilot — Universal AI Tone Copilot for NAM Workstation.
 // macOS UI integration supporting OpenAI-compatible APIs, Gemini, Claude, and Ollama.
 #pragma once
 

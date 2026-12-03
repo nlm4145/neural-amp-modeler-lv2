@@ -105,7 +105,7 @@ jobs:
 
     - name: Build Windows Installer
       run: |
-        & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DBuildDir="${{ github.workspace }}\build" "${{ github.workspace }}\installer\AxeFX_Installer.iss"
+        & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DBuildDir="${{ github.workspace }}\build" "${{ github.workspace }}\installer\NAMWorkstation_Installer.iss"
         
     - name: Upload LV2 Bundle
       uses: actions/upload-artifact@v4
@@ -116,12 +116,12 @@ jobs:
     - name: Upload Standalone App
       uses: actions/upload-artifact@v4
       with:
-        name: AxeFX-Standalone-win
-        path: ${{github.workspace}}/build/src/Release/Axe FX.exe
+        name: NAMWorkstation-Standalone-win
+        path: ${{github.workspace}}/build/src/Release/NAM Workstation.exe
       continue-on-error: true
 
     - name: Upload Windows Installer
       uses: actions/upload-artifact@v4
       with:
-        name: AxeFX-Setup-x64
-        path: ${{github.workspace}}/installer/Output/AxeFX_Setup_x64.exe
+        name: NAMWorkstation-Setup-x64
+        path: ${{github.workspace}}/installer/Output/NAMWorkstation_Setup_x64.exe

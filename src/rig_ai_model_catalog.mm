@@ -131,7 +131,7 @@ static NSDictionary* usableModel(NSDictionary* item, NSString* provider) {
     config.timeoutIntervalForResource = 30;
     catalog = [[self alloc] initWithSession:[NSURLSession sessionWithConfiguration:config
         delegate:[RigAIModelsSessionDelegate new] delegateQueue:nil]
-        cacheDirectory:[root stringByAppendingPathComponent:@"Axe FX/AI Models"]];
+        cacheDirectory:[root stringByAppendingPathComponent:@"NAM Workstation/AI Models"]];
   });
   return catalog;
 }

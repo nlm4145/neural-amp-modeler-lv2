@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Axe FX Preset Organizer — Automatically sorts presets into Option 1 hierarchy:
+"""NAM Workstation Preset Organizer — Automatically sorts presets into Option 1 hierarchy:
    Artists/<Artist>/<Album>/<Song>.json
    Genre/<Genre>/<Preset>.json
 """
@@ -341,8 +341,8 @@ def organize_directory(presets_dir: Path, dry_run: bool = False):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Auto-organize Axe FX presets into Option 1 hierarchy.")
-    parser.add_argument("--dir", default=os.path.expanduser("~/Library/Application Support/Axe FX/Presets"),
+    parser = argparse.ArgumentParser(description="Auto-organize NAM Workstation presets into Option 1 hierarchy.")
+    parser.add_argument("--dir", default=os.path.expanduser("~/Library/Application Support/NAM Workstation/Presets"),
                         help="Path to Presets directory")
     parser.add_argument("--dry-run", action="store_true", help="Preview moves without moving files")
     args = parser.parse_args()

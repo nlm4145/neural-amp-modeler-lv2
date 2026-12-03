@@ -35,15 +35,15 @@ std::string getAppDataDirectory() {
     if (len > 0) {
       std::string out(len - 1, '\0');
       WideCharToMultiByte(CP_UTF8, 0, wpath, -1, &out[0], len, NULL, NULL);
-      return out + "\\Axe FX";
+      return out + "\\NAM Workstation";
     }
   }
 #endif
   const char* appData = getenv("APPDATA");
   if (appData && *appData) {
-    return std::string(appData) + "\\Axe FX";
+    return std::string(appData) + "\\NAM Workstation";
   }
-  return "C:\\Axe FX";
+  return "C:\\NAM Workstation";
 }
 
 void ensureDirectory(const std::string& path) {

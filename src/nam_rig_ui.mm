@@ -558,7 +558,7 @@ static double copilotParseClock(NSString* text) {
       [candidateFolders addObject:libFolder];
     }
     if (item.toneId > 0) {
-      NSString* previewFolder = [[[@("~/Library/Application Support/Axe FX/PreviewCache") stringByExpandingTildeInPath]
+      NSString* previewFolder = [[[@("~/Library/Application Support/NAM Workstation/PreviewCache") stringByExpandingTildeInPath]
                                   stringByAppendingPathComponent:[NSString stringWithFormat:@"%ld", (long)item.toneId]] copy];
       if (previewFolder.length && ![candidateFolders containsObject:previewFolder]) {
         [candidateFolders addObject:previewFolder];
@@ -3766,7 +3766,7 @@ static void centerX(NSView* v, NSView* to, CGFloat c) {
       : @"Send recordings to cloud AI (optional; extra cost)";
   self.copilotSendAudioButton.toolTip = canSend
       ? @"When you click Preview Tone, send your guitar recordings AND the target sound to the selected cloud AI. Off = text/audio measurements only. Loading the target and Learn & Match never upload audio."
-      : @"This model/connection cannot receive audio clips in Axe FX. Preview Tone receives text and locally computed measurements instead. Supported Gemini/OpenAI audio models with an API key can optionally receive clips. Loading a target sound or using Learn & Match keeps audio local.";
+      : @"This model/connection cannot receive audio clips in NAM Workstation. Preview Tone receives text and locally computed measurements instead. Supported Gemini/OpenAI audio models with an API key can optionally receive clips. Loading a target sound or using Learn & Match keeps audio local.";
 }
 
 - (void)copilotAudioUploadToggled:(id)sender {
@@ -4241,7 +4241,7 @@ static void centerX(NSView* v, NSView* to, CGFloat c) {
   self.copilotPlayAlongBtn.enabled = r.renderHandler && r.referenceFrames.length > 0 && !self.copilotLocalMatching && !r.isRendering &&
       ![RigAICopilot sharedCopilot].isProcessing && ![RigAICopilot sharedCopilot].isApplying;
   NSMutableArray<NSString*>* missing = [NSMutableArray array];
-  if (!r.renderHandler) [missing addObject:@"Open standalone Axe FX to record raw guitar"];
+  if (!r.renderHandler) [missing addObject:@"Open standalone NAM Workstation to record raw guitar"];
   if (!r.recordedDIFrames.length) [missing addObject:@"record your guitar (raw DI)"];
   else if (r.isDIClipped) [missing addObject:@"lower interface gain & re-record (raw DI clipped)"];
   if (!r.referenceFrames.length) [missing addObject:@"load a target guitar sound"];
@@ -4291,7 +4291,7 @@ static void centerX(NSView* v, NSView* to, CGFloat c) {
   else if (busy)
     nextStep = @"Wait for the current AI request or preset application to finish before continuing.";
   else if (!r.renderHandler)
-    nextStep = @"Step 1: Open standalone Axe FX to capture raw guitar DI for matching.";
+    nextStep = @"Step 1: Open standalone NAM Workstation to capture raw guitar DI for matching.";
   else if (!r.referenceFrames.length || r.referenceIsFullMix)
     nextStep = @"Step 1: Load target sound, then Preview and choose its section. You can record DI first.";
   else if (!r.recordedDIFrames.length)
@@ -4351,7 +4351,7 @@ static void centerX(NSView* v, NSView* to, CGFloat c) {
   self.copilotApplyBtn.enabled = proposalReady && !busy;
   self.copilotUndoBtn.enabled = [RigAICopilot sharedCopilot].canUndo && !busy;
   self.copilotCancelBtn.enabled = self.copilotLocalMatching || self.copilotDemucsRunning || [RigAICopilot sharedCopilot].isProcessing;
-  self.copilotRecordBtn.toolTip = r.renderHandler ? @"Record YOUR guitar: raw DI before processing plus the rig output. Needed for Learn & Match." : @"Record Riff requires the standalone Axe FX app (captures raw DI + processed output).";
+  self.copilotRecordBtn.toolTip = r.renderHandler ? @"Record YOUR guitar: raw DI before processing plus the rig output. Needed for Learn & Match." : @"Record Riff requires the standalone NAM Workstation app (captures raw DI + processed output).";
   const BOOL hasBacking = (r.referenceBackingFrames.length > 0 && r.referenceBackingWavData.length > 0);
   NSArray* available = @[
     @(r.recordedWavData.length > 0),
@@ -4420,7 +4420,7 @@ static void centerX(NSView* v, NSView* to, CGFloat c) {
   NSOpenPanel* panel = [NSOpenPanel openPanel];
   panel.allowedFileTypes = @[@"wav", @"mp3", @"flac", @"m4a", @"aif", @"aiff", @"ogg", @"opus"];
   panel.title = @"Load target sound (extracts guitar stem)";
-  panel.message = @"Choose a song or audio file. Axe FX extracts the guitar stem locally via Demucs by default. Hold Option to load an already-isolated guitar track as-is.";
+  panel.message = @"Choose a song or audio file. NAM Workstation extracts the guitar stem locally via Demucs by default. Hold Option to load an already-isolated guitar track as-is.";
   panel.prompt = @"Load target sound";
   panel.canChooseDirectories = NO; panel.allowsMultipleSelection = NO;
   __weak NAMRigUIController* weakSelf = self;
@@ -4488,7 +4488,7 @@ static void centerX(NSView* v, NSView* to, CGFloat c) {
 
   // Scratch directory for Demucs output — cleaned up on finish or error.
   NSString* tmpDir = [NSTemporaryDirectory() stringByAppendingPathComponent:
-      [NSString stringWithFormat:@"axefx-demucs-%@", [[NSUUID UUID] UUIDString]]];
+      [NSString stringWithFormat:@"nam-workstation-demucs-%@", [[NSUUID UUID] UUIDString]]];
   [[NSFileManager defaultManager] createDirectoryAtPath:tmpDir
                             withIntermediateDirectories:YES attributes:nil error:nil];
 
@@ -4676,7 +4676,7 @@ static void centerX(NSView* v, NSView* to, CGFloat c) {
   if (!r.renderHandler || !r.recordedDIFrames.length || !r.referenceFrames.length || r.referenceIsFullMix) {
     NSString* hint = r.referenceIsFullMix
         ? @"Local matching needs a guitar-only target. Re-load target sound to extract the guitar stem via Demucs."
-        : @"Local matching needs YOUR raw guitar (Record Riff in standalone Axe FX) and the guitar sound you WANT (Load target sound).";
+        : @"Local matching needs YOUR raw guitar (Record Riff in standalone NAM Workstation) and the guitar sound you WANT (Load target sound).";
     [self appendCopilotLog:hint]; return;
   }
   if (r.recordingMetadata[@"warning"]) {
@@ -5112,6 +5112,35 @@ void openAICopilotInActiveRig() {
   RigUIState* state = RigUIState::activeState();
   if (state && state->uiController && [state->uiController respondsToSelector:@selector(openAICopilot:)]) {
     [state->uiController performSelector:@selector(openAICopilot:) withObject:state->aiCopilotBtn];
+  }
+}
+
+void copyActiveRigStagePaths(std::array<std::string, 6>& outPaths) {
+  outPaths.fill(std::string{});
+  RigUIState* state = RigUIState::activeState();
+  if (!state) return;
+  for (size_t i = 0; i < outPaths.size(); ++i) {
+    outPaths[i] = !state->confirmedPaths[i].empty() ? state->confirmedPaths[i]
+                                                     : state->selectedPaths[i];
+  }
+}
+
+void navigateToSignalChainTargetInActiveRig(NSInteger stage, NSString* moduleKey) {
+  RigUIState* state = RigUIState::activeState();
+  if (!state) return;
+  state->selectTab(0);
+  if (state->workspace) {
+    if (stage >= 0 && stage <= 4) {
+      [state->workspace selectStage:stage];
+    }
+    if (moduleKey.length > 0 && ![moduleKey isEqualToString:@"main"]) {
+      [state->workspace selectModule:moduleKey];
+    }
+  } else if (stage >= 0 && stage <= 4) {
+    const NSInteger fallbackDeck =
+        [moduleKey isEqualToString:@"tuner"] ? 0
+        : (stage == 0 ? 1 : (stage == 2 ? 2 : (stage == 3 ? 3 : 4)));
+    state->selectDeckTab(fallbackDeck);
   }
 }
 

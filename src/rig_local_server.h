@@ -1,6 +1,6 @@
-// RigLocalServer — Embedded Local HTTP REST API for Axe FX.
+// RigLocalServer — Embedded Local HTTP REST API for NAM Workstation.
 // Enables external AI agents (Claude Code, Gemini/Antigravity, OpenAI/Codex)
-// and local tools to query and control Axe FX in real time.
+// and local tools to query and control NAM Workstation in real time.
 #pragma once
 
 #import <Foundation/Foundation.h>

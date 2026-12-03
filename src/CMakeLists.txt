@@ -246,9 +246,9 @@ if (WIN32)
 		SUFFIX "${CMAKE_SHARED_MODULE_SUFFIX}"
 	)
 
-	option(BUILD_AXE_FX_STANDALONE "Build Axe FX standalone host application" ON)
-	if (BUILD_AXE_FX_STANDALONE)
-		add_executable(axe_fx_standalone WIN32
+	option(BUILD_NAM_WORKSTATION_STANDALONE "Build NAM Workstation standalone host application" ON)
+	if (BUILD_NAM_WORKSTATION_STANDALONE)
+		add_executable(nam_workstation_standalone WIN32
 			standalone_main_win32.cpp
 			standalone_worker.cpp standalone_worker.h standalone_controls.h
 			win32_audio.h win32_audio.cpp
@@ -257,8 +257,8 @@ if (WIN32)
 			win32_presets.h win32_presets.cpp
 			$<TARGET_OBJECTS:rig_dsp_core>
 		)
-		target_compile_definitions(axe_fx_standalone PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN PFFFT_STATIC_DEFINE)
-		target_include_directories(axe_fx_standalone PRIVATE
+		target_compile_definitions(nam_workstation_standalone PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN PFFFT_STATIC_DEFINE)
+		target_include_directories(nam_workstation_standalone PRIVATE
 			${CMAKE_CURRENT_SOURCE_DIR}
 			../deps/NeuralAudio
 			../deps/lv2/include
@@ -267,12 +267,12 @@ if (WIN32)
 			../deps/NeuralAudio/deps/NeuralAmpModelerCore/Dependencies
 			../deps/NeuralAudio/deps/RTNeural/modules/json
 		)
-		target_link_libraries(axe_fx_standalone PRIVATE
+		target_link_libraries(nam_workstation_standalone PRIVATE
 			NeuralAudio pffft Threads::Threads
 			gdiplus gdi32 comctl32 comdlg32 shell32 ole32 oleaut32 uuid shlwapi winmm avrt
 		)
-		set_target_properties(axe_fx_standalone PROPERTIES
-			OUTPUT_NAME "Axe FX"
+		set_target_properties(nam_workstation_standalone PROPERTIES
+			OUTPUT_NAME "NAM Workstation"
 		)
 	endif()
 endif()
@@ -384,40 +384,40 @@ if (APPLE)
 		SUFFIX "${CMAKE_SHARED_MODULE_SUFFIX}"
 	)
 
-	option(BUILD_AXE_FX_STANDALONE "Build the native macOS Axe FX app" ON)
-	if (BUILD_AXE_FX_STANDALONE)
-		option(AXE_FX_PARALLEL_MODELS_DEFAULT "Enable macOS parallel model phases by default" ON)
-		option(AXE_FX_PARALLEL_CABS_DEFAULT "Enable macOS threaded NAM cabinets by default" OFF)
+	option(BUILD_NAM_WORKSTATION_STANDALONE "Build the native macOS NAM Workstation app" ON)
+	if (BUILD_NAM_WORKSTATION_STANDALONE)
+		option(NAM_WORKSTATION_PARALLEL_MODELS_DEFAULT "Enable macOS parallel model phases by default" ON)
+		option(NAM_WORKSTATION_PARALLEL_CABS_DEFAULT "Enable macOS threaded NAM cabinets by default" OFF)
 		find_library(COREAUDIO_FRAMEWORK CoreAudio REQUIRED)
 		find_library(AUDIOUNIT_FRAMEWORK AudioUnit REQUIRED)
-		add_executable(axe_fx_standalone MACOSX_BUNDLE
+		add_executable(nam_workstation_standalone MACOSX_BUNDLE
 			standalone_main.mm
 			rig_riff_renderer.h rig_riff_renderer.mm
 			standalone_worker.cpp standalone_worker.h standalone_controls.h
 			rig_standalone_profiler.h rig_standalone_profiler.mm
 			$<TARGET_OBJECTS:rig_dsp_core>
 			$<TARGET_OBJECTS:rig_ui_core>
-			${CMAKE_SOURCE_DIR}/resources/AxeFX.icns
-			${CMAKE_SOURCE_DIR}/resources/AxeFX.png)
+			${CMAKE_SOURCE_DIR}/resources/NAMWorkstation.icns
+			${CMAKE_SOURCE_DIR}/resources/NAMWorkstation.png)
 		set_source_files_properties(
-			${CMAKE_SOURCE_DIR}/resources/AxeFX.icns
-			${CMAKE_SOURCE_DIR}/resources/AxeFX.png
+			${CMAKE_SOURCE_DIR}/resources/NAMWorkstation.icns
+			${CMAKE_SOURCE_DIR}/resources/NAMWorkstation.png
 			PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
-		target_include_directories(axe_fx_standalone PRIVATE
+		target_include_directories(nam_workstation_standalone PRIVATE
 			../deps/NeuralAudio ../deps/lv2/include ../deps/denormal
 			../deps/NeuralAudio/deps/RTNeural/modules/json)
-		target_compile_definitions(axe_fx_standalone PRIVATE
-			AXE_FX_PARALLEL_MODELS_DEFAULT=$<BOOL:${AXE_FX_PARALLEL_MODELS_DEFAULT}>
-			AXE_FX_PARALLEL_CABS_DEFAULT=$<BOOL:${AXE_FX_PARALLEL_CABS_DEFAULT}>)
-		target_link_libraries(axe_fx_standalone PRIVATE NeuralAudio Threads::Threads
+		target_compile_definitions(nam_workstation_standalone PRIVATE
+			NAM_WORKSTATION_PARALLEL_MODELS_DEFAULT=$<BOOL:${NAM_WORKSTATION_PARALLEL_MODELS_DEFAULT}>
+			NAM_WORKSTATION_PARALLEL_CABS_DEFAULT=$<BOOL:${NAM_WORKSTATION_PARALLEL_CABS_DEFAULT}>)
+		target_link_libraries(nam_workstation_standalone PRIVATE NeuralAudio Threads::Threads
 			${COCOA_FRAMEWORK} ${AUTHENTICATIONSERVICES_FRAMEWORK}
 			${SECURITY_FRAMEWORK} ${ACCELERATE_FRAMEWORK} ${IMAGEIO_FRAMEWORK}
 			${QUARTZCORE_FRAMEWORK} ${COREIMAGE_FRAMEWORK}
 			${COREAUDIO_FRAMEWORK} ${AUDIOUNIT_FRAMEWORK} ${AUDIOTOOLBOX_FRAMEWORK})
-		target_compile_options(axe_fx_standalone PRIVATE -fobjc-arc -mmacosx-version-min=11.0)
-		target_link_options(axe_fx_standalone PRIVATE "-Wl,-platform_version,macos,11.0,14.5")
-		set_target_properties(axe_fx_standalone PROPERTIES
-			OUTPUT_NAME "Axe FX"
+		target_compile_options(nam_workstation_standalone PRIVATE -fobjc-arc -mmacosx-version-min=11.0)
+		target_link_options(nam_workstation_standalone PRIVATE "-Wl,-platform_version,macos,11.0,14.5")
+		set_target_properties(nam_workstation_standalone PROPERTIES
+			OUTPUT_NAME "NAM Workstation"
 			MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/resources/standalone-Info.plist.in")
 	endif()
 endif()

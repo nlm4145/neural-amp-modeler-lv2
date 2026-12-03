@@ -1,4 +1,4 @@
-# Axe FX — Architecture
+# NAM Workstation — Architecture
 
 This documents the DSP↔UI contract and the project's hard-won conventions so
 future changes (human or agent) don't have to re-derive them. Ground truth:
@@ -35,11 +35,11 @@ future changes (human or agent) don't have to re-derive them. Ground truth:
 | `src/rack_controls.h`, `src/power_tube_controls.h`, `src/transformer_controls.h` | Shared nine-rack order/enable ports, tube-inspired profile parameters, and output-transformer profile definitions |
 | `src/rig_control_contract.h`, `src/rig_control_metadata.h` | Auto-generated canonical port/knob/enum schema (`scripts/generate_rig_control_contract.py`) and preset port-to-symbol metadata |
 | `src/rig_presets.{h,mm}` | Factory and user rig preset serialization, stage-card presets, and Studio Pro Deck slot presets (`slot-presets.json`) |
-| `src/rig_ai_copilot.{h,mm}`, `src/rig_ai_support.{h,mm}`, `src/rig_ai_model_catalog.{h,mm}` | AI Tone Copilot: multi-provider LLM client (Gemini/OpenAI/Anthropic/Ollama/local `agy`/`claude`/`codex`), `jev` candidate ranking, strict JSON parser/clamping, local library catalog scanner, and AI gear-research lookup with its on-disk cache (`~/Library/Application Support/Axe FX/gear-research-cache.json`) |
+| `src/rig_ai_copilot.{h,mm}`, `src/rig_ai_support.{h,mm}`, `src/rig_ai_model_catalog.{h,mm}` | AI Tone Copilot: multi-provider LLM client (Gemini/OpenAI/Anthropic/Ollama/local `agy`/`claude`/`codex`), `jev` candidate ranking, strict JSON parser/clamping, local library catalog scanner, and AI gear-research lookup with its on-disk cache (`~/Library/Application Support/NAM Workstation/gear-research-cache.json`) |
 | `src/rig_riff_recorder.{h,mm}`, `src/rig_riff_renderer.{h,mm}` | Live DI + processed stereo take recorder, spectral/loudness audio telemetry analyzer, and offline A/B candidate renderer |
 | `src/rig_local_tone_matcher.{h,mm}`, `src/local_tone_learning.h` | Experimental local target matcher: real-render gear shortlist, locally trained ridge surrogate, verified finalists; no provider calls |
-| `src/rig_local_server.{h,mm}`, `scripts/axe_fx_mcp.py` | Local HTTP JSON control server (`127.0.0.1:49162`) and Python stdio MCP bridge for external agent control |
-| `src/standalone_main.mm`, `src/standalone_controls.h`, `src/standalone_worker.{h,cpp}` | macOS CoreAudio/CoreMIDI standalone host (`Axe FX.app`), control port binding, LV2 worker queue, and lock-free titlebar stereo output WAV recorder (`~/Music/Axe FX Recordings`) |
+| `src/rig_local_server.{h,mm}`, `scripts/nam_workstation_mcp.py` | Local HTTP JSON control server (`127.0.0.1:49162`) and Python stdio MCP bridge for external agent control |
+| `src/standalone_main.mm`, `src/standalone_controls.h`, `src/standalone_worker.{h,cpp}` | macOS CoreAudio/CoreMIDI standalone host (`NAM Workstation.app`), control port binding, LV2 worker queue, and lock-free titlebar stereo output WAV recorder (`~/Music/NAM Workstation Recordings`) |
 | `src/standalone_main_win32.cpp`, `src/nam_rig_win32_ui.cpp`, `src/win32_*.{h,cpp}` | Windows WASAPI standalone host, Win32 UI, preset serialization, and allocation-free control defaults |
 | `src/rig_tone_api.{h,mm}`, `src/rig_tone_browser.{h,mm}` | Tone3000 API client (OAuth/PKCE, keychain sessions) and Tone Explorer UI (search pagination, disk cache, downloads, favorites) |
 
@@ -155,7 +155,7 @@ retain local provenance instead of the currently selected cloud provider.
 Run records (version 3: quick and full screening, every evaluation's controls/pedal/
 cab/score, delta_controls, finalists with fitted EQ, mix-EQ pins and offline/engine scores,
 target features; no raw audio) are saved as per-run JSON under
-`~/Library/Application Support/Axe FX/Local Tone Training/`.
+`~/Library/Application Support/NAM Workstation/Local Tone Training/`.
 
 ### Prior Training Reuse & Render Cache (Phase D)
 - **LocalToneMemory**: Prunes training records to a 500-file maximum (LRU by modification date).
@@ -163,7 +163,7 @@ target features; no raw audio) are saved as per-run JSON under
   gradient and curvature priors for gain-staging controls. When $\ge 2$ past training runs exist
   for an amp, the trust-region optimizer regularizes Round 1 toward the prior gradient and shrinks
   the design to 1 probe per dimension instead of 2, accelerating convergence.
-- **Local Derived Render Cache**: Stored under `~/Library/Caches/Axe FX/LocalMatch/` (bounded to
+- **Local Derived Render Cache**: Stored under `~/Library/Caches/NAM Workstation/LocalMatch/` (bounded to
   500 MB max with a 400 MB prune target via LRU eviction). Pre-cab amp renders are keyed by a
   SHA-256 digest of input DI frames, amp capture path, drive controls (`amp_drive`, OD push,
   power stage), sample rate, and oversampling mode. Repeated runs on the same DI take instantly
@@ -622,7 +622,7 @@ Related DSP-chain guarantees:
 - **Tuner tools** (`rig_tuner_workspace.mm`, `tuner_tools.h`): the tuner page
   provides string targets and custom tuning presets, a 10-second pitch history,
   stable-note intonation capture, and A4 calibration (400–480 Hz). Preferences
-  and user tunings persist in the `AxeFXTunerTools` defaults dictionary.
+  and user tunings persist in the `NAMWorkstationTunerTools` defaults dictionary.
   The detector supports 30–1400 Hz. Separate `patch:Set` float telemetry at
   roughly 30 ms intervals carries raw MIDI pitch, confidence and signal level;
   the existing settled note/cents ports retain their acquisition behavior.
@@ -656,7 +656,7 @@ LV2 State `save/restore` is host-driven and does NOT run on a plain app
 switch that recreates the plugin instance, and the DSP worker chain never
 fires for loads in Element. So the UI is the single source of truth:
 `RigUIState::sendPath()` writes path + thumbnail URL + toneId to
-`~/Library/Application Support/Axe FX/rig-model-paths.txt`, and
+`~/Library/Application Support/NAM Workstation/rig-model-paths.txt`, and
 `restoreSelectedPaths()` re-sends at the end of `instantiate()`. Do not add
 DSP-side persistence hooks — they are dead code in this host.
 
@@ -702,7 +702,7 @@ NeuralAudio's oversampling multiplies WaveNet dilations by
 ## Tone3000 integration rules
 
 - Search pagination is **cache-first and lazy** (disk cache,
-  `~/Library/Application Support/Axe FX/SearchCache`,
+  `~/Library/Application Support/NAM Workstation/SearchCache`,
   SHA1(request path).json, 10-min TTL; page 1 per search, more on scroll).
   Eager full pagination trips the rate limit (100 req/min) and gets the
   machine WAF-403-blocked.
@@ -715,16 +715,16 @@ NeuralAudio's oversampling multiplies WaveNet dilations by
 ## Studio Pro Deck — Slot Preset Dropdown Rule
 
 - Every rack slot across all Studio Pro Deck panes (Post-FX Studio, Power Stage & Iron, Cab Lab & Speaker, and any future pane or slot created) MUST use `addSlotPresetDropdown(...)` (`src/nam_rig_ui.mm`) instead of a row of inline preset chip buttons.
-- Each slot's dropdown menu lists the built-in factory presets for that module followed by any user-saved presets (persisted to `~/Library/Application Support/Axe FX/slot-presets.json`), plus `Save Preset`, `Save Preset As…`, `Rename Preset…`, and `Delete Preset` commands.
+- Each slot's dropdown menu lists the built-in factory presets for that module followed by any user-saved presets (persisted to `~/Library/Application Support/NAM Workstation/slot-presets.json`), plus `Save Preset`, `Save Preset As…`, `Rename Preset…`, and `Delete Preset` commands.
 - Every sound-processing rack, including Power Tube Character, must have an
   independent ON/OFF header button. OFF bypasses its processing without
   rewriting parameters; controls remain editable, and presets capture bypass.
 
 ## Build & install
 
-`./build.sh` = cmake configure → build both LV2 plugins and Axe FX standalone simultaneously →
+`./build.sh` = cmake configure → build both LV2 plugins and NAM Workstation standalone simultaneously →
 install bundle to `~/Library/Audio/Plug-Ins/LV2/neural_amp_modeler.lv2/` → codesign →
-dlopen smoke check → install standalone to `/Applications/Axe FX.app` (signed with persistent
+dlopen smoke check → install standalone to `/Applications/NAM Workstation.app` (signed with persistent
 local keychain identity for macOS microphone permissions) → relaunch running audio apps.
 Build intermediates live OUTSIDE the repo. A rebuilt `.so` does nothing until the DAW
 re-instantiates the plugin (reload Element).

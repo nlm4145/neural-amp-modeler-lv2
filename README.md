@@ -86,7 +86,7 @@ Choose **Modify current preset** (load your saved preset first), **Build from sc
 or **Refine last proposal**. The base is frozen for each request; applying a proposal
 refuses to overwrite live edits made since that request.
 
-In the macOS **standalone app**, the top-right window titlebar also provides a **Stereo Output Recorder** pill (`● REC | 00:00 | ↗`, shortcut **⌘R**) that streams the fully transformed stereo output to timestamped 24-bit PCM WAV files in `~/Music/Axe FX Recordings` (click `↗` to reveal the saved take in Finder).
+In the macOS **standalone app**, the top-right window titlebar also provides a **Stereo Output Recorder** pill (`● REC | 00:00 | ↗`, shortcut **⌘R**) that streams the fully transformed stereo output to timestamped 24-bit PCM WAV files in `~/Music/NAM Workstation Recordings` (click `↗` to reveal the saved take in Finder).
 
 Separately inside **AI Tone Tuning**, **Record Riff** captures the raw mono DI before all
 app processing and the full stereo rig output simultaneously, for up to 20 seconds.
@@ -161,8 +161,8 @@ requests.
 
 The standalone local API binds to `127.0.0.1:48920`, rejects browser origins, and
 requires a bearer token stored with mode `0600` in
-`~/Library/Application Support/Axe FX/local-api-token`. `scripts/axe_fx_mcp.py`
-reads this token automatically, or uses `AXE_FX_API_TOKEN`. External clients must
+`~/Library/Application Support/NAM Workstation/local-api-token`. `scripts/nam_workstation_mcp.py`
+reads this token automatically, or uses `NAM_WORKSTATION_API_TOKEN`. External clients must
 send `Authorization: Bearer <token>`. Read `/api/v1/controls/schema` before writing
 controls: percentages use **0–100**, EQ trims use **dB with 0 neutral**, and enum IDs
 must match the schema. MCP AI requests default to preview (`apply: false`).
@@ -328,7 +328,7 @@ polarity.
 
 ### Quick start (macOS)
 
-To simultaneously build and install both the LV2 plugin (for hosts/DAWs like Element) and the native standalone application (`/Applications/Axe FX.app`):
+To simultaneously build and install both the LV2 plugin (for hosts/DAWs like Element) and the native standalone application (`/Applications/NAM Workstation.app`):
 
 ```bash
 ./build.sh
@@ -362,8 +362,8 @@ by the menu.
 This single script:
 1. Configures CMake and compiles both the LV2 plugin bundle and the native macOS standalone app in parallel.
 2. Installs the LV2 bundle to `~/Library/Audio/Plug-Ins/LV2/neural_amp_modeler.lv2`.
-3. Signs `Axe FX.app` with a persistent local identity (preserving macOS Microphone/TCC permissions) and installs it to `/Applications/Axe FX.app`.
-4. Relaunches whichever application was running (`Element` or `Axe FX`), or launches `Axe FX` if neither was running.
+3. Signs `NAM Workstation.app` with a persistent local identity (preserving macOS Microphone/TCC permissions) and installs it to `/Applications/NAM Workstation.app`.
+4. Relaunches whichever application was running (`Element` or `NAM Workstation`), or launches `NAM Workstation` if neither was running.
 
 Options:
 - `./build.sh --no-menu` builds without prompting, reusing cached processing choices.
@@ -372,7 +372,7 @@ Options:
 - `./build.sh --dry-run` previews settings and the configure command without building, installing, or saving changes.
 - `./build.sh --no-launch` — build and install without launching applications.
 - `./build.sh --element` — specifically launch/reopen Element.
-- `./build.sh --standalone` — specifically launch/reopen Axe FX standalone.
+- `./build.sh --standalone` — specifically launch/reopen NAM Workstation standalone.
 
 Non-interactive input/output automatically skips the menu. For scripted overrides:
 
@@ -382,7 +382,7 @@ BUILD_PARALLEL_MODELS=ON BUILD_PARALLEL_CABS=ON BUILD_SMART_BYPASS=OFF ./build.s
 
 These overrides accept `ON` or `OFF` and take precedence over the cached settings.
 Parallel model and cabinet processing apply to the macOS standalone only. Smart
-bypass affects only the original single-model LV2 plugin, not Axe FX's rig.
+bypass affects only the original single-model LV2 plugin, not NAM Workstation's rig.
 
 ### Manual build
 
@@ -408,7 +408,7 @@ cmake --build . --config=release -j4
 
 Note - you'll have to change the Visual Studio version if you are using a different one.
 
-After building, the plugin will be in **build/neural_amp_modeler.lv2** (and on macOS, the standalone app will be in **build/src/Axe FX.app**).
+After building, the plugin will be in **build/neural_amp_modeler.lv2** (and on macOS, the standalone app will be in **build/src/NAM Workstation.app**).
 
 #### Experimental dual-NAM cabinet threading
 
@@ -416,7 +416,7 @@ Enable threaded NAM cabinets in the build menu to process Cab B on a prestarted
 real-time helper while Cab A runs on the audio thread. For a temporary override:
 
 ```bash
-AXE_FX_PARALLEL_CABS=1 "build-standalone/src/Axe FX.app/Contents/MacOS/Axe FX"
+NAM_WORKSTATION_PARALLEL_CABS=1 "build-standalone/src/NAM Workstation.app/Contents/MacOS/NAM Workstation"
 ```
 
 This applies only when both enabled cabinets are NAM models. WAV IRs, single
@@ -425,7 +425,7 @@ Model quality, oversampling, blend math, and reported latency are unchanged;
 each Cab B job completes in the same buffer before mixing. Workgroup membership
 helps macOS coordinate the threads, but does not pin them to performance cores
 or guarantee a speedup. Wakeup overhead can outweigh savings on small models.
-The initial build default is OFF. Use `AXE_FX_PARALLEL_CABS=0` for a temporary
+The initial build default is OFF. Use `NAM_WORKSTATION_PARALLEL_CABS=0` for a temporary
 opt-out when the installed build has threading enabled.
 
 Build and run the worker/lifecycle and bit-equality checks independently:
@@ -444,20 +444,20 @@ Multicore models start enabled in the build menu. Build and install normally wit
 `./build.sh`; the selected default also applies when launching the local build:
 
 ```bash
-"build/src/Axe FX.app/Contents/MacOS/Axe FX"
+"build/src/NAM Workstation.app/Contents/MacOS/NAM Workstation"
 ```
 
 For a serial comparison, quit the running app and launch with the explicit opt-out:
 
 ```bash
-AXE_FX_PARALLEL_MODELS=0 "/Applications/Axe FX.app/Contents/MacOS/Axe FX"
+NAM_WORKSTATION_PARALLEL_MODELS=0 "/Applications/NAM Workstation.app/Contents/MacOS/NAM Workstation"
 ```
 
 Eligible oversampled WaveNets distribute their independent native-rate phases
 across the audio thread and up to three prestarted real-time helpers in the
 device's audio workgroup. The pool is shared by the pedal, amp and Cab A; those
 stages still execute in signal-chain order. Cab B does not use this pool and can
-use the separate `AXE_FX_PARALLEL_CABS=1` option. Total helper count respects the
+use the separate `NAM_WORKSTATION_PARALLEL_CABS=1` option. Total helper count respects the
 workgroup's parallel-thread limit. The terminal reports the enabled helper count.
 
 Models without separable phases, phase blocks shorter than 32 samples, LV2 hosts,
@@ -465,7 +465,7 @@ and devices without a usable workgroup retain serial processing. Every published
 job finishes before the buffer returns; no extra buffering or reported latency
 is introduced. Workgroup scheduling is best effort, not a dropout guarantee.
 Use the serial opt-out if helper scheduling causes problems on a particular device.
-`AXE_FX_PARALLEL_MODELS=1` temporarily enables processing in a build configured OFF.
+`NAM_WORKSTATION_PARALLEL_MODELS=1` temporarily enables processing in a build configured OFF.
 
 Compare exact output and offline callback timings (including deadline overruns):
 
@@ -495,6 +495,6 @@ build/src/nam_bench --base 96000 --factors 1,2,4,8 --polyphase 1 model.nam   # p
 
 ```-DSMART_BYPASS_ENABLED=ON```: In the original single-model LV2 plugin only, bypass model processing after sufficiently long silence (below -100 dB by default). This does not enable smart bypass in the rig/standalone app.
 
-```-DAXE_FX_PARALLEL_MODELS_DEFAULT=ON``` / ```-DAXE_FX_PARALLEL_CABS_DEFAULT=OFF```: Set macOS standalone threading defaults; these are the options controlled by the build menu. Runtime `AXE_FX_PARALLEL_MODELS=0|1` and `AXE_FX_PARALLEL_CABS=0|1` overrides take precedence.
+```-DNAM_WORKSTATION_PARALLEL_MODELS_DEFAULT=ON``` / ```-DNAM_WORKSTATION_PARALLEL_CABS_DEFAULT=OFF```: Set macOS standalone threading defaults; these are the options controlled by the build menu. Runtime `NAM_WORKSTATION_PARALLEL_MODELS=0|1` and `NAM_WORKSTATION_PARALLEL_CABS=0|1` overrides take precedence.
 
 Also see the [NeuralAudio CMake options](https://github.com/mikeoliphant/NeuralAudio#cmake-options) - adding these to your neural-amp-modeler-lv2 cmake will pass them to the NeuralAudio build.

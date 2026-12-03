@@ -276,7 +276,7 @@ SingleProfileReport runSingleProfile(const json& presetJson, const std::string& 
 NSString* formatSingleReport(const SingleProfileReport& rep) {
   NSMutableString* s = [NSMutableString string];
   [s appendString:@"================================================================================\n"];
-  [s appendFormat:@"AXE FX — PRESET PERFORMANCE PROFILE: %@\n", [NSString stringWithUTF8String:rep.name.c_str()]];
+  [s appendFormat:@"NAM WORKSTATION — PRESET PERFORMANCE PROFILE: %@\n", [NSString stringWithUTF8String:rep.name.c_str()]];
   [s appendString:@"Session: 96.0 kHz  ·  Budget = Audio buffer period (100% = underrun threshold)\n"];
   [s appendString:@"================================================================================\n\n"];
 
@@ -421,7 +421,7 @@ void showReportWindow(NSString* reportText, NSString* title) {
     }
     SingleProfileReport rep = runSingleProfile(presetJson, [name UTF8String]);
     NSString* report = formatSingleReport(rep);
-    showReportWindow(report, [NSString stringWithFormat:@"Axe FX Performance Profile — %@", name]);
+    showReportWindow(report, [NSString stringWithFormat:@"NAM Workstation Performance Profile — %@", name]);
   });
 }
 
@@ -441,7 +441,7 @@ void showReportWindow(NSString* reportText, NSString* title) {
   if (presetFiles.count == 0) {
     NSAlert* alert = [[NSAlert alloc] init];
     alert.messageText = @"No Presets Found";
-    alert.informativeText = @"No preset JSON files found in Application Support/Axe FX/Presets.";
+    alert.informativeText = @"No preset JSON files found in Application Support/NAM Workstation/Presets.";
     if (parentWindow) [alert beginSheetModalForWindow:parentWindow completionHandler:nil];
     else [alert runModal];
     return;
@@ -477,7 +477,7 @@ void showReportWindow(NSString* reportText, NSString* title) {
 
     NSMutableString* s = [NSMutableString string];
     [s appendString:@"================================================================================\n"];
-    [s appendString:@"AXE FX — ALL PRESETS PERFORMANCE BENCHMARK SUMMARY\n"];
+    [s appendString:@"NAM WORKSTATION — ALL PRESETS PERFORMANCE BENCHMARK SUMMARY\n"];
     [s appendFormat:@"Session: 96.0 kHz  ·  Total Presets Evaluated: %zu\n", rows.size()];
     [s appendString:@"Ranked from Heaviest to Lightest CPU load at 32 samples (Multicore enabled)\n"];
     [s appendString:@"================================================================================\n\n"];
@@ -499,7 +499,7 @@ void showReportWindow(NSString* reportText, NSString* title) {
     [s appendString:@"    True 4x oversampling on the Pedal and Amp stage cards.\n"];
     [s appendString:@"================================================================================\n"];
 
-    showReportWindow(s, @"Axe FX — All Presets Performance Benchmark");
+    showReportWindow(s, @"NAM Workstation — All Presets Performance Benchmark");
   });
 }
 

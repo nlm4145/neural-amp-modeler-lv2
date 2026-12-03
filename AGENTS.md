@@ -1,4 +1,4 @@
-# Axe FX (`neural-amp-modeler-lv2`) — AI Agent Guide
+# NAM Workstation (`neural-amp-modeler-lv2`) — AI Agent Guide
 
 High-signal navigation index and operational rules for AI coding assistants (Antigravity, Claude Code, Codex).
 
@@ -19,7 +19,7 @@ Always use non-interactive flags when running builds or tests from an agent sess
   ```bash
   cmake --build build -j8
   ```
-- **Full build + install to `/Applications/Axe FX.app` and `~/Library/Audio/Plug-Ins/LV2/`**:
+- **Full build + install to `/Applications/NAM Workstation.app` and `~/Library/Audio/Plug-Ins/LV2/`**:
   ```bash
   ./build.sh --no-menu --no-launch
   ```
@@ -68,4 +68,4 @@ Avoid reading entire multi-thousand-line files into context. Read targeted line 
 
 ## 4. Token Efficiency & Local Tools
 - **Jev (`quicksilver`)**: `~/.local/bin/jev` is installed both as a runtime pre-prompt candidate filter inside `src/rig_ai_copilot.mm` and as an agent skill. When scanning large logs, triaging many files, or locating lines in large files, offload bulk filtering to `jev` (`jev locate`, `jev filter`, `jev rank`) before reading full files into context.
-- **Live Rig MCP Server**: When `Axe FX.app` or the LV2 plugin is running, it exposes a local HTTP server on `127.0.0.1:49162` bridged via [`scripts/axe_fx_mcp.py`](scripts/axe_fx_mcp.py) (`axe_fx_*` MCP tools).
+- **Live Rig MCP Server**: When `NAM Workstation.app` or the LV2 plugin is running, it exposes a local HTTP server on `127.0.0.1:49162` bridged via [`scripts/nam_workstation_mcp.py`](scripts/nam_workstation_mcp.py) (`nam_workstation_*` MCP tools).

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-axe_fx_mcp.py — Universal Model Context Protocol (MCP) Server for Axe FX.
+nam_workstation_mcp.py — Universal Model Context Protocol (MCP) Server for NAM Workstation.
 
 Provides seamless tool-calling integration for:
 - Gemini / Antigravity
 - Claude / Claude Code
 - OpenAI / Codex
 
-Connects over local loopback HTTP to the running Axe FX standalone instance (http://127.0.0.1:48920).
+Connects over local loopback HTTP to the running NAM Workstation standalone instance (http://127.0.0.1:48920).
 Zero external dependencies (uses standard Python 3 urllib and json).
 """
 
@@ -20,16 +20,16 @@ import urllib.request
 import urllib.error
 import urllib.parse
 
-AXE_FX_API_BASE = "http://127.0.0.1:48920/api/v1"
+NAM_WORKSTATION_API_BASE = "http://127.0.0.1:48920/api/v1"
 
 def request_headers():
-    token = os.environ.get("AXE_FX_API_TOKEN")
+    token = os.environ.get("NAM_WORKSTATION_API_TOKEN")
     if not token:
         try:
-            token = (Path.home() / "Library/Application Support/Axe FX/local-api-token").read_text().strip()
+            token = (Path.home() / "Library/Application Support/NAM Workstation/local-api-token").read_text().strip()
         except OSError:
-            raise ValueError("Local API token not found. Start Axe FX or set AXE_FX_API_TOKEN.")
-    return {"Authorization": f"Bearer {token}", "User-Agent": "AxeFX-MCP/1.0"}
+            raise ValueError("Local API token not found. Start NAM Workstation or set NAM_WORKSTATION_API_TOKEN.")
+    return {"Authorization": f"Bearer {token}", "User-Agent": "NAMWorkstation-MCP/1.0"}
 
 def fetch_json(url, payload=None, timeout=10):
     try:
@@ -41,54 +41,54 @@ def fetch_json(url, payload=None, timeout=10):
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             result = json.loads(resp.read().decode("utf-8"))
             if not isinstance(result, dict):
-                return {"error": "Axe FX returned a non-object response."}
+                return {"error": "NAM Workstation returned a non-object response."}
             if result.get("status") == "error":
-                result["error"] = result.get("message", "Axe FX request failed.")
+                result["error"] = result.get("message", "NAM Workstation request failed.")
             return result
     except urllib.error.HTTPError as error:
         try:
             detail = json.loads(error.read().decode("utf-8")).get("message", str(error))
         except (ValueError, UnicodeError):
             detail = str(error)
-        return {"error": f"Axe FX HTTP {error.code}: {detail}"}
+        return {"error": f"NAM Workstation HTTP {error.code}: {detail}"}
     except (urllib.error.URLError, socket.timeout, OSError, ValueError, UnicodeError) as error:
-        return {"error": f"Axe FX request failed: {error}"}
+        return {"error": f"NAM Workstation request failed: {error}"}
 
 def http_get(endpoint, params=None):
-    url = f"{AXE_FX_API_BASE}/{endpoint}"
+    url = f"{NAM_WORKSTATION_API_BASE}/{endpoint}"
     if params:
         url += "?" + urllib.parse.urlencode(params)
     return fetch_json(url)
 
 def http_post(endpoint, payload):
-    url = f"{AXE_FX_API_BASE}/{endpoint}"
+    url = f"{NAM_WORKSTATION_API_BASE}/{endpoint}"
     return fetch_json(url, payload, timeout=135 if endpoint == "ai/prompt" else 15)
 
 TOOLS = [
     {
-        "name": "axe_fx_get_control_schema",
+        "name": "nam_workstation_get_control_schema",
         "description": "Read valid control names, ranges, ENGINE units and enum IDs before adjusting knobs. Percentages are 0..100; EQ trims are dB, neutral 0.",
         "inputSchema": {"type": "object", "properties": {}}
     },
     {
-        "name": "axe_fx_ping",
-        "description": "Check if the Axe FX standalone application is running and accessible.",
+        "name": "nam_workstation_ping",
+        "description": "Check if the NAM Workstation standalone application is running and accessible.",
         "inputSchema": {
             "type": "object",
             "properties": {}
         }
     },
     {
-        "name": "axe_fx_get_rig_state",
-        "description": "Get the complete current state of the running Axe FX guitar rig: active preset name, all knob/slider/toggle control values, active amp/cab IR models, and input meters.",
+        "name": "nam_workstation_get_rig_state",
+        "description": "Get the complete current state of the running NAM Workstation guitar rig: active preset name, all knob/slider/toggle control values, active amp/cab IR models, and input meters.",
         "inputSchema": {
             "type": "object",
             "properties": {}
         }
     },
     {
-        "name": "axe_fx_set_knobs",
-        "description": "Adjust one or more knobs, sliders, or toggles in Axe FX live in real-time. Supports control names (e.g. 'bass', 'mid', 'treble', 'gate_threshold', 'input_eq', 'od_drive', 'od_tone', 'od_level', 'compressor_enabled', 'master', 'presence', 'delay_mix', etc.).",
+        "name": "nam_workstation_set_knobs",
+        "description": "Adjust one or more knobs, sliders, or toggles in NAM Workstation live in real-time. Supports control names (e.g. 'bass', 'mid', 'treble', 'gate_threshold', 'input_eq', 'od_drive', 'od_tone', 'od_level', 'compressor_enabled', 'master', 'presence', 'delay_mix', etc.).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -102,7 +102,7 @@ TOOLS = [
         }
     },
     {
-        "name": "axe_fx_load_amp_model",
+        "name": "nam_workstation_load_amp_model",
         "description": "Load a NAM amplifier model capture (.nam) into Stage 1 from a path or filename in the Tone3000 library.",
         "inputSchema": {
             "type": "object",
@@ -116,7 +116,7 @@ TOOLS = [
         }
     },
     {
-        "name": "axe_fx_load_cab_ir",
+        "name": "nam_workstation_load_cab_ir",
         "description": "Load a cabinet impulse response (.wav) into Stage 2 from a path or filename in the Tone3000 library.",
         "inputSchema": {
             "type": "object",
@@ -130,16 +130,16 @@ TOOLS = [
         }
     },
     {
-        "name": "axe_fx_get_presets",
-        "description": "List all available presets in Axe FX and see which preset is currently loaded.",
+        "name": "nam_workstation_get_presets",
+        "description": "List all available presets in NAM Workstation and see which preset is currently loaded.",
         "inputSchema": {
             "type": "object",
             "properties": {}
         }
     },
     {
-        "name": "axe_fx_load_preset",
-        "description": "Load a preset by name into Axe FX (e.g. 'Slipknot (Mick Thompson)', 'Lamb of God', 'Architects'). If created with AI Tone Copilot, returns its AI metadata and token cost.",
+        "name": "nam_workstation_load_preset",
+        "description": "Load a preset by name into NAM Workstation (e.g. 'Slipknot (Mick Thompson)', 'Lamb of God', 'Architects'). If created with AI Tone Copilot, returns its AI metadata and token cost.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -152,7 +152,7 @@ TOOLS = [
         }
     },
     {
-        "name": "axe_fx_save_preset",
+        "name": "nam_workstation_save_preset",
         "description": "Save the current rig settings as a preset file.",
         "inputSchema": {
             "type": "object",
@@ -166,7 +166,7 @@ TOOLS = [
         }
     },
     {
-        "name": "axe_fx_search_library",
+        "name": "nam_workstation_search_library",
         "description": "Search the local Tone3000 library (~/Music/Tone3000 Library) for amp captures (.nam) and cabinet IRs (.wav).",
         "inputSchema": {
             "type": "object",
@@ -180,7 +180,7 @@ TOOLS = [
         }
     },
     {
-        "name": "axe_fx_ask_copilot",
+        "name": "nam_workstation_ask_copilot",
         "description": "Query the in-app AI Tone Copilot with a plain-English request (e.g. 'Mick Thomson Before I Forget, no feedback', 'Tighten low end for drop-D', 'Diagnose feedback'). Optionally apply the parameters immediately to the live rig. Returns proposed settings, input/output token counts, and token cost in USD.",
         "inputSchema": {
             "type": "object",
@@ -203,42 +203,42 @@ TOOLS = [
 def handle_tool_call(tool_name, arguments):
     if not isinstance(arguments, dict):
         return {"error": "Tool arguments must be an object."}
-    if tool_name == "axe_fx_get_control_schema":
+    if tool_name == "nam_workstation_get_control_schema":
         return http_get("controls/schema")
-    if tool_name == "axe_fx_ping":
+    if tool_name == "nam_workstation_ping":
         return http_get("ping")
 
-    elif tool_name == "axe_fx_get_rig_state":
+    elif tool_name == "nam_workstation_get_rig_state":
         return http_get("state")
 
-    elif tool_name == "axe_fx_set_knobs":
+    elif tool_name == "nam_workstation_set_knobs":
         controls = arguments.get("controls", {})
         return http_post("controls", controls)
 
-    elif tool_name == "axe_fx_load_amp_model":
+    elif tool_name == "nam_workstation_load_amp_model":
         model = arguments.get("model", "")
         return http_post("models/load", {"stage": 1, "amp": model})
 
-    elif tool_name == "axe_fx_load_cab_ir":
+    elif tool_name == "nam_workstation_load_cab_ir":
         cab = arguments.get("cab", "")
         return http_post("models/load", {"stage": 2, "cab": cab})
 
-    elif tool_name == "axe_fx_get_presets":
+    elif tool_name == "nam_workstation_get_presets":
         return http_get("presets")
 
-    elif tool_name == "axe_fx_load_preset":
+    elif tool_name == "nam_workstation_load_preset":
         name = arguments.get("name", "")
         return http_post("presets/load", {"name": name})
 
-    elif tool_name == "axe_fx_save_preset":
+    elif tool_name == "nam_workstation_save_preset":
         name = arguments.get("name", "")
         return http_post("presets/save", {"name": name})
 
-    elif tool_name == "axe_fx_search_library":
+    elif tool_name == "nam_workstation_search_library":
         q = arguments.get("query", "")
         return http_get("library/search", {"q": q})
 
-    elif tool_name == "axe_fx_ask_copilot":
+    elif tool_name == "nam_workstation_ask_copilot":
         prompt = arguments.get("prompt", "")
         apply = arguments.get("apply", False)
         return http_post("ai/prompt", {"prompt": prompt, "apply": apply})
@@ -295,7 +295,7 @@ def main():
                     "tools": {}
                 },
                 "serverInfo": {
-                    "name": "axe-fx-mcp",
+                    "name": "nam-workstation-mcp",
                     "version": "1.0.0"
                 }
             })

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Guard the Axe FX / NAM Rig preset serialization and management contracts."""
+"""Guard the NAM Workstation / NAM Rig preset serialization and management contracts."""
 import json
 import re
 import tempfile
@@ -197,7 +197,7 @@ assert "headerBar.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqu
 cmake_txt = (ROOT / "src" / "CMakeLists.txt").read_text()
 plist_in = (ROOT / "resources" / "standalone-Info.plist.in").read_text()
 assert "-Wl,-platform_version,macos,11.0,14.5" in cmake_txt, \
-    "axe_fx_standalone must link with macOS SDK 14.5 platform_version to match Element's classic opaque white Aqua NSPopUpButton bezel"
+    "nam_workstation_standalone must link with macOS SDK 14.5 platform_version to match Element's classic opaque white Aqua NSPopUpButton bezel"
 assert "<key>UIDesignRequiresCompatibility</key><true/>" in plist_in, \
     "standalone-Info.plist.in must enable UIDesignRequiresCompatibility"
 tone_api_mm = (ROOT / "src" / "rig_tone_api.mm").read_text()
@@ -206,17 +206,17 @@ assert "tone3000-session.json" in tone_api_mm, \
 assert "kSecUseAuthenticationUISkip" in tone_api_mm, \
     "Fallback Keychain queries must set kSecUseAuthenticationUISkip so macOS never shows a modal Keychain password prompt"
 build_sh = (ROOT / "build.sh").read_text()
-assert 'CODESIGN_ID="Axe FX Local Signer"' in build_sh and '--sign "$CODESIGN_ID"' in build_sh, \
-    "build.sh must sign Axe FX.app with a persistent local code-signing identity so macOS TCC remembers Microphone permission across rebuilds"
+assert 'CODESIGN_ID="NAM Workstation Local Signer"' in build_sh and '--sign "$CODESIGN_ID"' in build_sh, \
+    "build.sh must sign NAM Workstation.app with a persistent local code-signing identity so macOS TCC remembers Microphone permission across rebuilds"
 assert "kMeterUiIntervalSec = 0.033" in ui_state_h, \
     "Input and output dB meter UI updates must be throttled to a 500ms cadence"
 standalone_mm = (ROOT / "src" / "standalone_main.mm").read_text()
 assert "now - lastCpuUiTime_ < 0.5" in standalone_mm, \
     "Standalone CPU meter UI updates must be throttled to a 500ms cadence"
-assert "<key>CFBundleIconFile</key><string>AxeFX</string>" in plist_in, \
-    "standalone-Info.plist.in must specify AxeFX as CFBundleIconFile"
-assert (ROOT / "resources" / "AxeFX.icns").exists() and (ROOT / "resources" / "AxeFX.png").exists(), \
-    "AxeFX.icns and AxeFX.png must exist in resources/"
+assert "<key>CFBundleIconFile</key><string>NAMWorkstation</string>" in plist_in, \
+    "standalone-Info.plist.in must specify NAMWorkstation as CFBundleIconFile"
+assert (ROOT / "resources" / "NAMWorkstation.icns").exists() and (ROOT / "resources" / "NAMWorkstation.png").exists(), \
+    "NAMWorkstation.icns and NAMWorkstation.png must exist in resources/"
 assert "StandaloneAnimatedAmpView" in standalone_mm and "NSApp.dockTile.contentView = _dockAmpView;" in standalone_mm, \
     "standalone_main.mm must render an animated amp view in the Dock and top toolbar"
 for required_audio_sym in (
@@ -456,4 +456,4 @@ with tempfile.TemporaryDirectory() as td:
         assert updated["stages"][1]["role"] == "amp"
         assert updated["stages"][2]["role"] == "cab"
 
-print("  PASS  Axe FX / NAM Rig preset contract and JSON serialization fully verified")
+print("  PASS  NAM Workstation / NAM Rig preset contract and JSON serialization fully verified")

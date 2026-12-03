@@ -49,7 +49,7 @@ constexpr size_t kMessageSize = 2048;
 constexpr size_t kMessageCount = 64;
 constexpr UINT_PTR kTimerId = 1;
 
-static const wchar_t* kMainWindowClass = L"AxeFXMainWindowClass";
+static const wchar_t* kMainWindowClass = L"NAMWorkstationMainWindowClass";
 
 struct URIDEntry {
   std::string uri;
@@ -255,7 +255,7 @@ class StandaloneApp {
     AdjustWindowRect(&wr, WS_OVERLAPPEDWINDOW, TRUE);
 
     mainWindow_ = CreateWindowExW(
-        WS_EX_ACCEPTFILES, kMainWindowClass, L"Axe FX — Studio Pro Standalone",
+        WS_EX_ACCEPTFILES, kMainWindowClass, L"NAM Workstation — Studio Pro Standalone",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE,
         CW_USEDEFAULT, CW_USEDEFAULT, wr.right - wr.left, wr.bottom - wr.top,
         NULL, hMenuBar, hInstance, this);

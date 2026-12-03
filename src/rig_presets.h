@@ -1,4 +1,4 @@
-// RigPreset & RigPresetManager — preset serialization and management for Axe FX.
+// RigPreset & RigPresetManager — preset serialization and management for NAM Workstation.
 #pragma once
 
 #ifdef __OBJC__

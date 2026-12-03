@@ -1,7 +1,7 @@
 @echo off
 setlocal
 echo ========================================================
-echo   Building Axe FX Standalone & LV2 Plugin (Windows)
+echo   Building NAM Workstation Standalone & LV2 Plugin (Windows)
 echo ========================================================
 
 if not exist build mkdir build
@@ -21,7 +21,7 @@ if %ERRORLEVEL% neq 0 (
 
 echo.
 echo Build successful!
-echo Standalone executable: build\src\Release\Axe FX.exe
+echo Standalone executable: build\src\Release\NAM Workstation.exe
 echo LV2 plugin bundle:     build\neural_amp_modeler.lv2
 echo.
 pause

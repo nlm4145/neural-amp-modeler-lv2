@@ -1,4 +1,4 @@
-// RigPreset & RigPresetManager — implementation for Axe FX.
+// RigPreset & RigPresetManager — implementation for NAM Workstation.
 #import "rig_presets.h"
 #import "rig_ai_copilot.h"
 #import "rig_profile_catalog.h"
@@ -840,14 +840,14 @@ std::vector<std::string> discoverModelsForStagePath(const std::string& modelPath
 
 - (NSString*)presetsDirectory {
   NSString* home = NSHomeDirectory();
-  NSString* dir = [home stringByAppendingPathComponent:@"Library/Application Support/Axe FX/Presets"];
+  NSString* dir = [home stringByAppendingPathComponent:@"Library/Application Support/NAM Workstation/Presets"];
   [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
   return dir;
 }
 
 - (NSString*)currentPresetFilePath {
   NSString* home = NSHomeDirectory();
-  return [home stringByAppendingPathComponent:@"Library/Application Support/Axe FX/current-preset.txt"];
+  return [home stringByAppendingPathComponent:@"Library/Application Support/NAM Workstation/current-preset.txt"];
 }
 
 - (void)ensureDefaultPresetExists {

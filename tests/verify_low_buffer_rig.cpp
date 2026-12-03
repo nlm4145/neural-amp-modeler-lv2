@@ -321,7 +321,7 @@ int main(int argc, char** argv) {
     verifyMasterOutput(current.descriptor);
     verifyPedalOrder(current.descriptor);
     verifySinglePedal(current.descriptor, baseline.descriptor);
-    if (const char* path = std::getenv("AXE_FX_PEDAL_REAL_MODEL")) {
+    if (const char* path = std::getenv("NAM_WORKSTATION_PEDAL_REAL_MODEL")) {
       for (double rate : {48000.0, 96000.0})
         for (int mode : {0, kOversampleTrue8}) {
           Host a(current.descriptor, rate, mode), b(baseline.descriptor, rate, mode);

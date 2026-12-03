@@ -2,22 +2,22 @@
 set -e
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DIST_DIR="${REPO_DIR}/dist_temp/AxeFX"
-ZIP_FILE="${REPO_DIR}/AxeFX.zip"
+DIST_DIR="${REPO_DIR}/dist_temp/NAMWorkstation"
+ZIP_FILE="${REPO_DIR}/NAMWorkstation.zip"
 
 echo "Creating clean shareable package in ${DIST_DIR}..."
 rm -rf "${REPO_DIR}/dist_temp" "${ZIP_FILE}"
 mkdir -p "${DIST_DIR}"
 
 # 1. Copy ready-to-run executables to the root of the distribution
-if [ -f "${REPO_DIR}/build-win/src/Axe FX.exe" ]; then
-    echo " -> Adding Windows Standalone executable (Axe FX.exe)..."
-    cp "${REPO_DIR}/build-win/src/Axe FX.exe" "${DIST_DIR}/Axe FX.exe"
+if [ -f "${REPO_DIR}/build-win/src/NAM Workstation.exe" ]; then
+    echo " -> Adding Windows Standalone executable (NAM Workstation.exe)..."
+    cp "${REPO_DIR}/build-win/src/NAM Workstation.exe" "${DIST_DIR}/NAM Workstation.exe"
 fi
 
-if [ -d "${REPO_DIR}/build/src/Axe FX.app" ]; then
-    echo " -> Adding macOS Standalone application (Axe FX.app)..."
-    cp -R "${REPO_DIR}/build/src/Axe FX.app" "${DIST_DIR}/Axe FX.app"
+if [ -d "${REPO_DIR}/build/src/NAM Workstation.app" ]; then
+    echo " -> Adding macOS Standalone application (NAM Workstation.app)..."
+    cp -R "${REPO_DIR}/build/src/NAM Workstation.app" "${DIST_DIR}/NAM Workstation.app"
 fi
 
 # 2. Copy ready-to-use LV2 plugin bundles
@@ -56,19 +56,19 @@ rsync -a --exclude='.git' "${REPO_DIR}/deps/" "${DIST_DIR}/deps/"
 # 4. Create START_HERE.txt instructions
 cat << 'EOF' > "${DIST_DIR}/START_HERE.txt"
 ================================================================================
-                    AXE FX & NEURAL AMP MODELER RIG
+                    NAM WORKSTATION & NEURAL AMP MODELER RIG
 ================================================================================
 
 HOW TO RUN:
 -----------
 * Windows:
-  - Standalone App: Double-click "Axe FX.exe" right in this folder.
+  - Standalone App: Double-click "NAM Workstation.exe" right in this folder.
   - LV2 Plugin: Copy the "neural_amp_modeler.lv2" folder to:
       C:\Program Files\Common Files\LV2\
-    (or run the installer script in installer\AxeFX_Installer.iss).
+    (or run the installer script in installer\NAMWorkstation_Installer.iss).
 
 * macOS:
-  - Standalone App: Double-click "Axe FX.app" right in this folder.
+  - Standalone App: Double-click "NAM Workstation.app" right in this folder.
   - LV2 Plugin: Copy the "neural_amp_modeler.lv2" folder to:
       ~/Library/Audio/Plug-Ins/LV2/
 
@@ -86,9 +86,9 @@ EOF
 # 5. Clean any hidden OS artifacts (.DS_Store)
 find "${DIST_DIR}" -name ".DS_Store" -delete 2>/dev/null || true
 
-# 6. Compress into AxeFX.zip
+# 6. Compress into NAMWorkstation.zip
 echo "Compressing into ${ZIP_FILE}..."
-(cd "${REPO_DIR}/dist_temp" && zip -r -q -9 "${ZIP_FILE}" "AxeFX")
+(cd "${REPO_DIR}/dist_temp" && zip -r -q -9 "${ZIP_FILE}" "NAMWorkstation")
 rm -rf "${REPO_DIR}/dist_temp"
 
 echo "========================================================"

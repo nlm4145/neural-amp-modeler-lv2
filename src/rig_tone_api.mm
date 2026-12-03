@@ -30,13 +30,13 @@ NSString* const kPluginPublishableKey = @"t3k_pub_ScsutPfmPM2CwvG726tU60R5WN_KCh
 
 // The plugin and standalone app share a single user-owned session file (0600)
 // in Application Support so ad-hoc rebuilds and switching between Element and
-// Axe FX standalone never trigger macOS Keychain password prompts.
-static NSString* const kPluginKeychainService = @"Axe FX Tone3000";
+// NAM Workstation standalone never trigger macOS Keychain password prompts.
+static NSString* const kPluginKeychainService = @"NAM Workstation Tone3000";
 static NSString* const kLegacyPluginKeychainService = @"NAM Oversampled Rig Tone3000";
 static NSString* const kPluginKeychainAccount = @"session";
 
 static NSString* pluginSessionFilePath(void) {
-  NSString* dir = [@"~/Library/Application Support/Axe FX" stringByExpandingTildeInPath];
+  NSString* dir = [@"~/Library/Application Support/NAM Workstation" stringByExpandingTildeInPath];
   [[NSFileManager defaultManager] createDirectoryAtPath:dir
                             withIntermediateDirectories:YES
                                              attributes:nil
@@ -67,7 +67,7 @@ NSDictionary* namRigSession(void) {
 }
 
 // Writes (or updates) the plugin's own TONE3000 session to the user-owned
-// session file (0600) in ~/Library/Application Support/Axe FX/.
+// session file (0600) in ~/Library/Application Support/NAM Workstation/.
 void savePluginSession(NSDictionary* session) {
   if (!session) return;
   NSData* json = [NSJSONSerialization dataWithJSONObject:session
@@ -231,7 +231,7 @@ NSString* searchCacheDir(void) {
   static NSString* dir = nil;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
-    dir = [@("~/Library/Application Support/Axe FX/SearchCache") stringByExpandingTildeInPath];
+    dir = [@("~/Library/Application Support/NAM Workstation/SearchCache") stringByExpandingTildeInPath];
     [[NSFileManager defaultManager] createDirectoryAtPath:dir
                               withIntermediateDirectories:YES attributes:nil error:nil];
   });

@@ -150,7 +150,7 @@ jobs:
     - name: Build Windows Installer
       if: matrix.native_arch == 'OFF'
       run: |
-        & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DBuildDir="${{ github.workspace }}\build" "${{ github.workspace }}\installer\AxeFX_Installer.iss"
+        & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DBuildDir="${{ github.workspace }}\build" "${{ github.workspace }}\installer\NAMWorkstation_Installer.iss"
 
     - name: Upload Installer Asset
       if: matrix.native_arch == 'OFF'
@@ -159,6 +159,6 @@ jobs:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
         upload_url: ${{ needs.create_release.outputs.upload_url }}
-        asset_path: ./installer/Output/AxeFX_Setup_x64.exe
-        asset_name: AxeFX_Setup_x64.exe
+        asset_path: ./installer/Output/NAMWorkstation_Setup_x64.exe
+        asset_name: NAMWorkstation_Setup_x64.exe
         asset_content_type: application/octet-stream

@@ -319,7 +319,7 @@ NSData* demucsExtractGuitar(NSString* python3, NSString* mixWavPath, double& out
     return nil;
   }
   NSString* tmpDir = [NSTemporaryDirectory() stringByAppendingPathComponent:
-      [NSString stringWithFormat:@"axefx-rescore-%@", [[NSUUID UUID] UUIDString]]];
+      [NSString stringWithFormat:@"nam-workstation-rescore-%@", [[NSUUID UUID] UUIDString]]];
   [[NSFileManager defaultManager] createDirectoryAtPath:tmpDir withIntermediateDirectories:YES attributes:nil error:nil];
   NSTask* task = [NSTask new];
   task.launchPath = python3;
@@ -441,7 +441,7 @@ NSString* findPython3(void) {
     NSString* venvPy = [NSString stringWithFormat:@"%s/bin/python3", venv];
     if ([[NSFileManager defaultManager] isExecutableFileAtPath:venvPy]) return venvPy;
   }
-  NSString* appSupportPy = [@"~/Library/Application Support/Axe FX/venv/bin/python3" stringByExpandingTildeInPath];
+  NSString* appSupportPy = [@"~/Library/Application Support/NAM Workstation/venv/bin/python3" stringByExpandingTildeInPath];
   if ([[NSFileManager defaultManager] isExecutableFileAtPath:appSupportPy]) return appSupportPy;
 
   NSArray<NSString*>* pythonCandidates = @[
@@ -605,10 +605,10 @@ RigLocalTonePlan* rigLocalTonePlan(RigPreset* base, NSArray<NSDictionary*>* cata
   dispatch_once(&once, ^{ instance = [RigLocalToneMatcher new]; }); return instance;
 }
 + (NSString*)trainingDirectory {
-  return [@"~/Library/Application Support/Axe FX/Local Tone Training" stringByExpandingTildeInPath];
+  return [@"~/Library/Application Support/NAM Workstation/Local Tone Training" stringByExpandingTildeInPath];
 }
 + (NSString*)renderCacheDirectory {
-  return [@"~/Library/Caches/Axe FX/LocalMatch" stringByExpandingTildeInPath];
+  return [@"~/Library/Caches/NAM Workstation/LocalMatch" stringByExpandingTildeInPath];
 }
 - (void)cancel { if (_cancelled) _cancelled->store(true); }
 - (void)matchDI:(NSData*)di rate:(double)rate target:(NSData*)target
@@ -1278,7 +1278,7 @@ cacheDirectory:(NSString*)cacheDirectory progress:(void (^)(NSString*))progress
                   for (size_t i = 0; i < backingFrames * 2; ++i) mixAudio[i] += backingSamples[i];
                   NSData* mixWav = rigWavDataFromFloatSamples(mixAudio.data(), mixFrames, 2, rate);
                   NSString* tmpMixPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                      [NSString stringWithFormat:@"axefx-mix-%@.wav", NSUUID.UUID.UUIDString]];
+                      [NSString stringWithFormat:@"nam-workstation-mix-%@.wav", NSUUID.UUID.UUIDString]];
                   if ([mixWav writeToFile:tmpMixPath atomically:YES]) {
                     NSError* demucsErr = nil;
                     double extractedRate = 0; NSUInteger extractedChannels = 0;
@@ -1319,7 +1319,7 @@ cacheDirectory:(NSString*)cacheDirectory progress:(void (^)(NSString*))progress
           if (py3.length) {
             report(@"Scoring finalists with audio embedding cosine distance (CLAP)…");
             NSString* tmpTarget = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                [NSString stringWithFormat:@"axefx-emb-target-%@.wav", NSUUID.UUID.UUIDString]];
+                [NSString stringWithFormat:@"nam-workstation-emb-target-%@.wav", NSUUID.UUID.UUIDString]];
             NSData* targetWav = rigWavDataFromFloatSamples(static_cast<const float*>(target.bytes),
                                                            target.length / (channels * sizeof(float)), (uint16_t)channels, targetRate);
             if ([targetWav writeToFile:tmpTarget atomically:YES]) {
@@ -1327,7 +1327,7 @@ cacheDirectory:(NSString*)cacheDirectory progress:(void (^)(NSString*))progress
               for (size_t mi = 0; mi < matches.count; ++mi) {
                 NSData* candData = render(matches[mi].preset);
                 NSString* tmpCand = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                    [NSString stringWithFormat:@"axefx-emb-cand-%lu-%@.wav", (unsigned long)mi, NSUUID.UUID.UUIDString]];
+                    [NSString stringWithFormat:@"nam-workstation-emb-cand-%lu-%@.wav", (unsigned long)mi, NSUUID.UUID.UUIDString]];
                 if (candData.length) {
                   const auto* candSamples = static_cast<const float*>(candData.bytes);
                   const size_t candF = candData.length / (2 * sizeof(float));

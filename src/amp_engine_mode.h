@@ -16,7 +16,7 @@ inline constexpr float kMinInputCalibrationDbu = 0.0f;
 inline constexpr float kMaxInputCalibrationDbu = 24.0f;
 
 // Runtime A/B toggleable DSP sound-quality upgrades (all 4 enabled by default).
-// Exposed in the standalone Axe FX menu for instant click-free A/B auditioning
+// Exposed in the standalone NAM Workstation menu for instant click-free A/B auditioning
 // against the legacy reference implementations.
 enum UpgradeFlags : uint32_t {
   kUpgradeSpaceReverbAndRoom = 1u << 0,  // #1: Quad-LFO 32-tap Plate tank + 120 Hz HPF + True-Stereo Room
