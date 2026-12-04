@@ -248,9 +248,15 @@ assert 'case 25: return value <= -23.95f ? @"OFF"' in theme_mm, \
     "Port 25 (Cab A Level) must display OFF at -24 dB"
 assert 'case 48: return value <= -23.95f ? @"OFF"' in theme_mm, \
     "Port 48 (Cab B Level) must display OFF at -24 dB"
+assert 'case 5:  return value <= -19.95f ? @"OFF"' in theme_mm, \
+    "Port 5 (Output Lvl) must display OFF at -20 dB"
+assert "rawOutputDb <= -19.95f ? 0.0f" in plugin_cpp, \
+    "output_level (OUTPUT) must mute to 0.0f gain at -20 dB"
 rig_ttl = (ROOT / "resources" / "neural_amp_modeler_rig.ttl.in").read_text()
 assert rig_ttl.count('lv2:scalePoint [ rdfs:value -24.0 ; rdfs:label "Off" ]') == 2, \
     "Both cab_level (25) and cab2_level (48) must declare Off scalePoint at -24.0 dB in TTL"
+assert 'lv2:scalePoint [ rdfs:value -20.0 ; rdfs:label "Off" ]' in rig_ttl, \
+    "output_level (5) must declare Off scalePoint at -20.0 dB in TTL"
 assert "if (version < 2)" in presets_mm and 'root[@"version"] = @2;' in presets_mm, \
     "Presets must migrate v1 cab2_level on load and save as version 2"
 

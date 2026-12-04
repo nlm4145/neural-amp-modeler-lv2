@@ -2158,7 +2158,8 @@ void Plugin::processPostChain(float* mono, uint32_t count, bool cabInChain,
   const float cab2LevelTarget = rawCab2Db <= -23.95f ? 0.0f : cab2GainCache.get(rawCab2Db, blockRounding);
   const float glide10 = rateCache.glide10;
   const float chunkGlide = rateCache.chunkGlide;
-  const float desiredOutput = outputGainCache.get(*ports.output_level, blockRounding);
+  const float rawOutputDb = *ports.output_level;
+  const float desiredOutput = rawOutputDb <= -19.95f ? 0.0f : outputGainCache.get(rawOutputDb, blockRounding);
   const float rawCabDb = *ports.cab_level;
   const float targetCab = rawCabDb <= -23.95f ? 0.0f : cabGainCache.get(rawCabDb, blockRounding);
   const float rawDelayMs = portValue(ports.cab2_delay, 0.0f);

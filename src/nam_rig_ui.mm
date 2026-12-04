@@ -1062,6 +1062,7 @@ static double copilotParseClock(NSString* text) {
                  stringByReplacingOccurrencesOfString:@"dB" withString:@""];
   if ((port == NAMRig::kOutputCeilingPort && [s.uppercaseString isEqualToString:@"OFF"]) ||
       (port == NAMRig::kOutputBalancePort && [s.uppercaseString isEqualToString:@"CENTER"])) s = @"0";
+  else if (port == 5 && [s.uppercaseString isEqualToString:@"OFF"]) s = @"-20";
   static NSCharacterSet* numeric = nil;
   static dispatch_once_t once;
   dispatch_once(&once, ^{ numeric = [NSCharacterSet characterSetWithCharactersInString:@"0123456789+-.eE"]; });
@@ -7732,7 +7733,7 @@ LV2UI_Handle instantiate(const LV2UI_Descriptor*,
       @"Cab A level trim. Adjusts the volume of Cabinet A independently before it blends with Cabinet B. Use it to level-match different impulse responses or balance the blend between Cab A and Cab B without changing tone; -24 dB mutes Cab A (OFF).",
       @"Cabinet low cut (high-pass filter). Rolls off sub-bass rumble and low-end flub below the cutoff frequency. Raising this tightens palm mutes and keeps deep lows clear of bass and kick drum frequencies; 0 Hz bypasses.",
       @"Cabinet high cut (low-pass filter). Smooths away harsh top-end sizzle and ultra-high fizz above the cutoff frequency. Lowering this rounds off the highs for a warmer, more organic vintage speaker tone; 20 kHz bypasses.",
-      @"Master output level (blended Cab A + B output). Final output volume trim after the cabinets and rig. Adjusts overall output level without altering distortion, tone balance, or Cab A/B blend ratio.",
+      @"Master output level (blended Cab A + B output). Final output volume trim after the cabinets and rig. Adjusts overall output level without altering distortion, tone balance, or Cab A/B blend ratio; -20 dB mutes output (OFF).",
       @"Stereo cabinet width. Pans Cab A left and Cab B right, and widens the stereo image of stereo impulse responses. 0% is pure dual-mono; higher settings create a wide, immersive wall-of-sound stereo spread.",
       @"Room reflections. Blends in short early reflections of a physical studio tracking room with high-frequency diffusion. Adds realistic acoustic 3D depth and air to dry cabinet IRs. Reverb Size and Reverb Damping shape it too.",
       @"Presence control (post-amp). Boosts or cuts upper-mid harmonics directly after the amp model. Positive values add cutting bite, overtone sparkle, and attack clarity; negative values soften harsh distortion fizz. Separate from post-cab Treble.",

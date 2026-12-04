@@ -19,7 +19,7 @@ NSColor* rigGreen(void)     { return [NSColor colorWithSRGBRed:0.35 green:0.84 b
 NSString* rigKnobValueText(uint32_t port, float value) {
   switch (port) {
     case 4:  return [NSString stringWithFormat:@"%+.1f dB", value];
-    case 5:  return [NSString stringWithFormat:@"%+.1f dB", value];
+    case 5:  return value <= -19.95f ? @"OFF" : [NSString stringWithFormat:@"%+.1f dB", value];
     case 12: return [NSString stringWithFormat:@"%+.1f dB", value];
     case 13: return [NSString stringWithFormat:@"%+.1f dB", value];
     case 14: return [NSString stringWithFormat:@"%+.1f dB", value];

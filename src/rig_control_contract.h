@@ -15,7 +15,7 @@ struct RigControlContract {
 };
 inline constexpr RigControlContract kRigControlContracts[] = {
     {4, "input_level", -20.0f, 20.0f, 0.0f, "dB", false, 0u, ""},
-    {5, "output_level", -20.0f, 20.0f, 0.0f, "dB", false, 0u, ""},
+    {5, "output_level", -20.0f, 20.0f, 0.0f, "dB", false, 0u, "-20=Off"},
     {6, "quality_scale", 1.0f, 1.0f, 1.0f, "", false, 0u, ""},
     {7, "pedal_enabled", 0.0f, 1.0f, 1.0f, "", true, 0u, ""},
     {8, "amp_enabled", 0.0f, 1.0f, 1.0f, "", true, 0u, ""},
